@@ -336,7 +336,7 @@ object AddBulletDialog {
             if (knownTags.isEmpty()) {
                 val empty = TextView(context).apply {
                     setText(R.string.tags_empty_hint)
-                    setTextAppearance(context, R.style.TextSmallLight)
+                    setTextAppearance(R.style.TextSmallLight)
                     setPadding(0, 8, 0, 8)
                 }
                 tagList.addView(empty)
@@ -344,7 +344,7 @@ object AddBulletDialog {
             }
             knownTags.forEach { (key, label) ->
                 val row = TextView(context).apply {
-                    setTextAppearance(context, R.style.TextMedium)
+                    setTextAppearance(R.style.TextMedium)
                     typeface = android.graphics.Typeface.create("serif", android.graphics.Typeface.NORMAL)
                     text = "#$label"
                     setPadding(0, dp(context, 10), 0, dp(context, 10))

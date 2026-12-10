@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/mainLayout"
     android:layout_width="match_parent"
@@ -296,7 +297,7 @@
         android:elevation="20dp"
         android:padding="14dp"
         android:src="@drawable/ic_add"
-        android:tint="?attr/primaryColor" />
+        app:tint="?attr/primaryColor" />
 
     <!-- Set default launcher -->
     <TextView

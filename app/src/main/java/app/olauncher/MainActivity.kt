@@ -120,7 +120,7 @@ class MainActivity : AppCompatActivity() {
                 addAction(Intent.ACTION_PROFILE_AVAILABLE)
                 addAction(Intent.ACTION_PROFILE_UNAVAILABLE)
             }
-            registerReceiver(profileReceiver, filter)
+            registerReceiver(profileReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         }
     }
 

@@ -99,7 +99,7 @@ class JournalBulletAdapter(
             if (section.entries.isEmpty()) {
                 val empty = TextView(itemView.context).apply {
                     setText(R.string.journal_section_empty)
-                    setTextAppearance(itemView.context, R.style.TextSmallLight)
+                    setTextAppearance(R.style.TextSmallLight)
                     setPadding(40, 4, 8, 8)
                 }
                 bullets.addView(empty)

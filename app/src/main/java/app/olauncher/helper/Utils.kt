@@ -413,9 +413,15 @@ suspend fun setWallpaper(appContext: Context, url: String): Boolean {
 
 fun getScreenDimensions(context: Context): Pair<Int, Int> {
     val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    val point = Point()
-    windowManager.defaultDisplay.getRealSize(point)
-    return Pair(point.x, point.y)
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bounds = windowManager.currentWindowMetrics.bounds
+        Pair(bounds.width(), bounds.height())
+    } else {
+        val point = Point()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealSize(point)
+        Pair(point.x, point.y)
+    }
 }
 
 suspend fun getTodaysWallpaper(wallType: String, firstOpenTime: Long): String {
@@ -516,8 +522,7 @@ fun openCalendar(context: Context) {
         context.startActivity(Intent(Intent.ACTION_VIEW, calendarUri))
     } catch (e: Exception) {
         try {
-            val intent = Intent(Intent.ACTION_MAIN)
-            intent.addCategory(Intent.CATEGORY_APP_CALENDAR)
+            val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
             context.startActivity(intent)
         } catch (e: Exception) {
             e.printStackTrace()
@@ -540,13 +545,20 @@ fun isAccessServiceEnabled(context: Context): Boolean {
 
 fun isTablet(context: Context): Boolean {
     val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    val metrics = DisplayMetrics()
-    windowManager.defaultDisplay.getMetrics(metrics)
-    val widthInches = metrics.widthPixels / metrics.xdpi
-    val heightInches = metrics.heightPixels / metrics.ydpi
+    val (widthPx, heightPx, xdpi, ydpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bounds = windowManager.currentWindowMetrics.bounds
+        val dm = context.resources.displayMetrics
+        listOf(bounds.width().toFloat(), bounds.height().toFloat(), dm.xdpi, dm.ydpi)
+    } else {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getMetrics(metrics)
+        listOf(metrics.widthPixels.toFloat(), metrics.heightPixels.toFloat(), metrics.xdpi, metrics.ydpi)
+    }
+    val widthInches = widthPx / xdpi
+    val heightInches = heightPx / ydpi
     val diagonalInches = sqrt(widthInches.toDouble().pow(2.0) + heightInches.toDouble().pow(2.0))
-    if (diagonalInches >= 7.0) return true
-    return false
+    return diagonalInches >= 7.0
 }
 
 fun Context.isDarkThemeOn(): Boolean {
@@ -706,6 +718,7 @@ fun Context.getShortcutIconDrawable(
     userHandle: UserHandle,
 ): Drawable? {
     if (packageName.isBlank() || shortcutId.isBlank()) return null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return null
     return try {
         val launcher = getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         val query = LauncherApps.ShortcutQuery().apply {

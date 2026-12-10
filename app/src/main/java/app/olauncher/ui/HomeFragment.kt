@@ -1124,6 +1124,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         imageView.imageTintList = null
 
         if (isShortcut) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) {
+                showEmptyHomeAppSlot(imageView)
+                return false
+            }
             val launcherApps = requireContext().getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
             val query = LauncherApps.ShortcutQuery().apply {
                 setPackage(packageName)

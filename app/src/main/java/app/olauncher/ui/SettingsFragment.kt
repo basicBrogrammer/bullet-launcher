@@ -419,6 +419,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                     DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                     getString(R.string.admin_permission_message)
                 )
+                @Suppress("DEPRECATION")
                 requireActivity().startActivityForResult(intent, Constants.REQUEST_CODE_ENABLE_ADMIN)
             }
         }

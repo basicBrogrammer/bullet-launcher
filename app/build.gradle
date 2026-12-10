@@ -43,6 +43,15 @@ android {
     }
 
     signingConfigs {
+        debugConfig {
+            def debugKeystoreFile = file("${rootDir}/debug.keystore")
+            if (debugKeystoreFile.exists()) {
+                storeFile debugKeystoreFile
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
         release {
             if (hasReleaseSigning) {
                 storeFile file(releaseKeystorePath)
@@ -79,6 +88,9 @@ android {
             debuggable true
             minifyEnabled false
             applicationIdSuffix ".debug"
+            if (file("${rootDir}/debug.keystore").exists()) {
+                signingConfig signingConfigs.debugConfig
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -90,6 +102,9 @@ android {
         unitTests {
             includeAndroidResources = true
         }
+    }
+    lint {
+        disable 'MissingTranslation'
     }
     namespace 'app.olauncher'
 }

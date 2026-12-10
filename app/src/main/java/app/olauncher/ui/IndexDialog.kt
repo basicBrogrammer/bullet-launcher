@@ -56,7 +56,7 @@ object IndexDialog {
 
         fun addRow(label: String, destination: IndexDestination) {
             val row = TextView(context).apply {
-                setTextAppearance(context, R.style.TextMedium)
+                setTextAppearance(R.style.TextMedium)
                 typeface = android.graphics.Typeface.create("serif", android.graphics.Typeface.NORMAL)
                 text = label
                 setPadding(0, dp(context, 12), 0, dp(context, 12))

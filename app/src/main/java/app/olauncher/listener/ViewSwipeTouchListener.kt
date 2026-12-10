@@ -45,6 +45,7 @@ internal open class ViewSwipeTouchListener(c: Context?, v: View) : OnTouchListen
             return super.onDoubleTap(e)
         }
 
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
         override fun onLongPress(e: MotionEvent) {
             longPressOn = true
             GlobalScope.launch {
