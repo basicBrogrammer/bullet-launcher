@@ -66,8 +66,8 @@ android {
         applicationId "app.bulletlauncher"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 116
-        versionName "v6.7.25"
+        versionCode 117
+        versionName "v6.7.26"
 
         resourceConfigurations += ["en", "ar", "de", "es-rES", "es-rUS", "fr", "he", "hr", "hu", "in", "it", "ja", "nl", "pl", "pt-rBR", "ru-rRU", "sv", "tr", "uk", "zh"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
