@@ -1,13 +1,17 @@
 package app.olauncher.ui
 
+import android.content.Context
 import android.os.Looper
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import androidx.test.core.app.ApplicationProvider
 import app.olauncher.MainActivity
 import app.olauncher.R
+import app.olauncher.data.Constants
 import app.olauncher.data.Prefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,6 +67,34 @@ class HomeDockLaunchTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(View.GONE, activity.findViewById<View>(R.id.homeApp6).visibility)
         assertFalse(prefs.homeAppsSheetExpanded)
+    }
+
+    @Test
+    fun secondSwipeUp_autoOpensKeyboardForFullAppDrawer() {
+        val activity = openHome(expanded = true)
+        val homeFragment = findHomeFragment(activity)
+        val prefs = Prefs(activity)
+        prefs.autoShowKeyboard = false
+
+        homeFragment.handleSwipeUp()
+        homeFragment.childFragmentManager.executePendingTransactions()
+
+        val drawer = homeFragment.childFragmentManager.findFragmentByTag("home_app_drawer")
+        assertNotNull(drawer)
+        assertTrue(drawer!!.requireArguments().getBoolean(Constants.Key.SHOW_KEYBOARD, false))
+
+        val searchInput = drawer.requireView().findViewById<View>(androidx.appcompat.R.id.search_src_text)
+        assertNotNull(searchInput)
+        assertTrue(searchInput.hasFocus())
+
+        shadowOf(Looper.getMainLooper()).idle()
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        assertTrue(shadowOf(imm).isSoftInputVisible)
+
+        homeFragment.closeAppDrawerOverlay()
+        homeFragment.childFragmentManager.executePendingTransactions()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(shadowOf(imm).isSoftInputVisible)
     }
 
     @Test

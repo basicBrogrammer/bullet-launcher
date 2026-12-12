@@ -49,6 +49,7 @@ class AppDrawerFragment : BaseFragment() {
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
     private var isOverlay = false
+    private var forceShowKeyboard = false
     private var currentAppList: List<AppModel>? = null
     private var currentPrivateSpaceApps: List<AppModel>? = null
     private var currentPrivateSpaceLocked: Boolean = true
@@ -74,6 +75,7 @@ class AppDrawerFragment : BaseFragment() {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
             isOverlay = it.getBoolean(Constants.Key.OVERLAY, false)
+            forceShowKeyboard = it.getBoolean(Constants.Key.SHOW_KEYBOARD, false)
         }
 
         initViews()
@@ -372,7 +374,7 @@ class AppDrawerFragment : BaseFragment() {
                             binding.search.hideKeyboard()
                         else if (!recyclerView.canScrollVertically(-1))
                             if (!onTop && isRemoving.not())
-                                binding.search.showKeyboard(prefs.autoShowKeyboard)
+                                binding.search.showKeyboard(shouldAutoShowKeyboard())
                     }
                 }
             }
@@ -398,10 +400,16 @@ class AppDrawerFragment : BaseFragment() {
         }
     }
 
+    private fun shouldAutoShowKeyboard(): Boolean = forceShowKeyboard || prefs.autoShowKeyboard
+
     override fun onStart() {
         super.onStart()
         cachedIsCjkKeyboard = null
-        binding.search.showKeyboard(prefs.autoShowKeyboard)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        binding.search.showKeyboard(shouldAutoShowKeyboard())
     }
 
     override fun onStop() {

@@ -6,6 +6,7 @@ object Constants {
         const val FLAG = "flag"
         const val RENAME = "rename"
         const val OVERLAY = "overlay"
+        const val SHOW_KEYBOARD = "show_keyboard"
     }
 
     object Dialog {

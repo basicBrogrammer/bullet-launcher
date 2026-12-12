@@ -425,7 +425,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         if (!prefs.homeAppsSheetExpanded) {
             setHomeAppsSheetExpanded(true)
         } else {
-            openAppDrawerOverlay(Constants.FLAG_LAUNCH_APP)
+            openAppDrawerOverlay(Constants.FLAG_LAUNCH_APP, forceShowKeyboard = true)
         }
     }
 
@@ -1556,6 +1556,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         flag: Int = Constants.FLAG_LAUNCH_APP,
         rename: Boolean = false,
         includeHiddenApps: Boolean = false,
+        forceShowKeyboard: Boolean = false,
     ) {
         viewModel.getAppList(includeHiddenApps)
         val drawer = AppDrawerFragment().apply {
@@ -1563,6 +1564,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 Constants.Key.FLAG to flag,
                 Constants.Key.RENAME to rename,
                 Constants.Key.OVERLAY to true,
+                Constants.Key.SHOW_KEYBOARD to forceShowKeyboard,
             )
         }
         childFragmentManager.beginTransaction()

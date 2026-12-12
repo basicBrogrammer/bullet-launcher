@@ -7,6 +7,7 @@ import android.app.SearchManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
@@ -20,25 +21,84 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.annotation.RequiresApi
+import androidx.appcompat.widget.SearchView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.olauncher.BuildConfig
 import app.olauncher.R
 import app.olauncher.data.Constants
 import java.util.Calendar
 import java.util.Locale
+import java.util.WeakHashMap
+
+private val pendingKeyboardRunnables = WeakHashMap<View, MutableList<Runnable>>()
+
+private fun View.cancelPendingKeyboardShow() {
+    pendingKeyboardRunnables.remove(this)?.forEach { removeCallbacks(it) }
+}
+
+private fun View.resolveKeyboardTarget(): View {
+    if (this is SearchView) {
+        isIconified = false
+        findViewById<View>(androidx.appcompat.R.id.search_src_text)?.let { return it }
+    }
+    return this
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
 
 fun View.hideKeyboard() {
-    this.clearFocus()
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    imm.hideSoftInputFromWindow(windowToken, 0)
+    val target = resolveKeyboardTarget()
+    cancelPendingKeyboardShow()
+    target.cancelPendingKeyboardShow()
+    target.clearFocus()
+    if (target !== this) this.clearFocus()
+    context.findActivity()?.window?.let { window ->
+        WindowInsetsControllerCompat(window, target).hide(WindowInsetsCompat.Type.ime())
+    }
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(target.windowToken ?: windowToken, 0)
 }
 
 fun View.showKeyboard(show: Boolean = true) {
     if (show.not()) return
-    if (this.requestFocus())
-        postDelayed({
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-        }, 100)
+    val target = resolveKeyboardTarget()
+    cancelPendingKeyboardShow()
+    target.cancelPendingKeyboardShow()
+    target.isFocusable = true
+    target.isFocusableInTouchMode = true
+    target.requestFocus()
+
+    fun requestIme(skipIfVisible: Boolean) {
+        if (!target.isAttachedToWindow || !target.isShown) return
+        if (skipIfVisible) {
+            val imeVisible = ViewCompat.getRootWindowInsets(target)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (imeVisible) return
+        }
+        if (!target.hasFocus()) {
+            target.requestFocus()
+        }
+        context.findActivity()?.window?.let { window ->
+            WindowInsetsControllerCompat(window, target).show(WindowInsetsCompat.Type.ime())
+        }
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    val immediate = Runnable { requestIme(skipIfVisible = false) }
+    val delayed = Runnable { requestIme(skipIfVisible = true) }
+    pendingKeyboardRunnables[target] = mutableListOf(immediate, delayed)
+    target.post(immediate)
+    target.postDelayed(delayed, 120)
 }
 
 
