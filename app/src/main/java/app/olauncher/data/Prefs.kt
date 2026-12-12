@@ -101,6 +101,8 @@ class Prefs(context: Context) {
     private val GOOGLE_TASKS_CONNECTED = "GOOGLE_TASKS_CONNECTED"
     private val GOOGLE_TASKS_LIST_ID = "GOOGLE_TASKS_LIST_ID"
     private val GOOGLE_TASKS_LIST_TITLE = "GOOGLE_TASKS_LIST_TITLE"
+    private val GOOGLE_CALENDAR_IDS_CONFIGURED = "GOOGLE_CALENDAR_IDS_CONFIGURED"
+    private val SELECTED_GOOGLE_CALENDAR_IDS = "SELECTED_GOOGLE_CALENDAR_IDS"
     private val APP_LAUNCH_STATS_JSON = "APP_LAUNCH_STATS_JSON"
     private val HOME_SCRIM = "HOME_SCRIM"
     private val WEATHER_CACHE_TEXT = "WEATHER_CACHE_TEXT"
@@ -678,6 +680,14 @@ class Prefs(context: Context) {
     var googleTasksListTitle: String
         get() = prefs.getString(GOOGLE_TASKS_LIST_TITLE, "").orEmpty()
         set(value) = prefs.edit { putString(GOOGLE_TASKS_LIST_TITLE, value) }
+
+    var googleCalendarIdsConfigured: Boolean
+        get() = prefs.getBoolean(GOOGLE_CALENDAR_IDS_CONFIGURED, false)
+        set(value) = prefs.edit { putBoolean(GOOGLE_CALENDAR_IDS_CONFIGURED, value) }
+
+    var selectedGoogleCalendarIds: Set<String>
+        get() = prefs.getStringSet(SELECTED_GOOGLE_CALENDAR_IDS, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(SELECTED_GOOGLE_CALENDAR_IDS, value.toSet()) }
 
     data class AppLaunchRecord(
         val count: Int,

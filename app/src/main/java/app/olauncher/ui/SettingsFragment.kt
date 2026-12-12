@@ -29,7 +29,7 @@ import app.olauncher.data.Constants
 import app.olauncher.data.JournalStore
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentSettingsBinding
-import app.olauncher.helper.CalendarSyncHelper
+import app.olauncher.helper.GoogleCalendarSyncHelper
 import app.olauncher.helper.GoogleTasksAuthHelper
 import app.olauncher.helper.GoogleTasksSyncHelper
 import app.olauncher.helper.IconPackHelper
@@ -57,18 +57,6 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
 
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
-
-    private val calendarPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val granted = grants[android.Manifest.permission.READ_CALENDAR] == true &&
-            grants[android.Manifest.permission.WRITE_CALENDAR] == true
-        if (granted) {
-            showSyncCalendarPicker()
-        } else {
-            requireContext().showToast(R.string.sync_calendars_permission)
-        }
-    }
 
     private val googleTasksConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -318,54 +306,59 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
 
     private fun populateSyncCalendars() {
         binding.syncCalendars.text = when {
-            !prefs.syncedCalendarsConfigured -> getString(R.string.sync_calendars_all)
-            prefs.syncedCalendarIds.isEmpty() -> getString(R.string.sync_calendars_none)
-            else -> getString(R.string.sync_calendars_count, prefs.syncedCalendarIds.size)
+            !prefs.googleTasksConnected -> getString(R.string.google_tasks_not_connected)
+            !prefs.googleCalendarIdsConfigured -> getString(R.string.sync_calendars_all)
+            prefs.selectedGoogleCalendarIds.isEmpty() -> getString(R.string.sync_calendars_none)
+            else -> getString(R.string.sync_calendars_count, prefs.selectedGoogleCalendarIds.size)
         }
     }
 
     private fun openSyncCalendarPicker() {
-        if (!CalendarSyncHelper.hasCalendarPermissions(requireContext())) {
-            calendarPermissionLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.READ_CALENDAR,
-                    android.Manifest.permission.WRITE_CALENDAR,
-                )
-            )
+        if (!prefs.googleTasksConnected) {
+            startGoogleTasksSignIn()
             return
         }
-        showSyncCalendarPicker()
+        showGoogleCalendarPicker()
     }
 
-    private fun showSyncCalendarPicker() {
-        val calendars = CalendarSyncHelper.listCalendars(requireContext())
-        if (calendars.isEmpty()) {
-            requireContext().showToast(R.string.event_calendar_none)
-            return
-        }
-        val labels = calendars.map { it.label() }.toTypedArray()
-        val currentlySelected = if (prefs.syncedCalendarsConfigured) {
-            prefs.syncedCalendarIds
-        } else {
-            calendars.map { it.id }.toSet()
-        }
-        val checked = BooleanArray(calendars.size) { calendars[it].id in currentlySelected }
-        AlertDialog.Builder(requireContext())
-            .setTitle(R.string.sync_calendars)
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                checked[which] = isChecked
+    private fun showGoogleCalendarPicker() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx)
+            if (token.isNullOrBlank()) {
+                startGoogleTasksSignIn()
+                return@launch
             }
-            .setPositiveButton(R.string.done) { _, _ ->
-                val selected = calendars.mapIndexedNotNull { index, calendar ->
-                    if (checked[index]) calendar.id else null
-                }.toSet()
-                prefs.syncedCalendarIds = selected
-                prefs.syncedCalendarsConfigured = true
-                populateSyncCalendars()
-                viewModel.refreshHome(false)
+            val calendars = GoogleCalendarSyncHelper.fetchCalendars(token)
+            if (!isAdded) return@launch
+            if (calendars.isEmpty()) {
+                ctx.showToast(R.string.sync_calendars_none_found)
+                return@launch
             }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+            val labels = calendars.map { it.label() }.toTypedArray()
+            val currentlySelected = if (prefs.googleCalendarIdsConfigured) {
+                prefs.selectedGoogleCalendarIds
+            } else {
+                calendars.filter { it.selected || it.primary }.map { it.id }.toSet()
+            }
+            val checked = BooleanArray(calendars.size) { calendars[it].id in currentlySelected }
+            AlertDialog.Builder(ctx)
+                .setTitle(R.string.sync_calendars)
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                    checked[which] = isChecked
+                }
+                .setPositiveButton(R.string.done) { _, _ ->
+                    val selected = calendars.mapIndexedNotNull { index, calendar ->
+                        if (checked[index]) calendar.id else null
+                    }.toSet()
+                    prefs.selectedGoogleCalendarIds = selected
+                    prefs.googleCalendarIdsConfigured = true
+                    populateSyncCalendars()
+                    syncGoogleWorkspaceNow()
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun populateGoogleTasks() {
@@ -387,15 +380,17 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         val options = arrayOf(
             getString(R.string.google_tasks_sync_now),
             getString(R.string.google_tasks_choose_list),
+            getString(R.string.google_calendar_choose_calendars),
             getString(R.string.google_tasks_disconnect),
         )
         AlertDialog.Builder(requireContext())
             .setTitle(R.string.google_tasks)
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> syncGoogleTasksNow()
+                    0 -> syncGoogleWorkspaceNow()
                     1 -> showGoogleTasksListPicker()
-                    2 -> disconnectGoogleTasks()
+                    2 -> showGoogleCalendarPicker()
+                    3 -> disconnectGoogleTasks()
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -433,15 +428,24 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 prefs.googleTasksListTitle = chosen.title
             }
             prefs.googleTasksConnected = true
-            GoogleTasksSyncHelper.syncIntoJournal(JournalStore(ctx), accessToken, prefs.googleTasksListId)
+            val store = JournalStore(ctx)
+            store.purgeNonGoogleEntries()
+            GoogleTasksSyncHelper.syncIntoJournal(store, accessToken, prefs.googleTasksListId)
+            GoogleCalendarSyncHelper.syncIntoJournal(
+                store = store,
+                accessToken = accessToken,
+                selectedCalendarIds = prefs.selectedGoogleCalendarIds,
+                calendarSelectionConfigured = prefs.googleCalendarIdsConfigured,
+            )
             if (!isAdded || _binding == null) return@launch
             populateGoogleTasks()
+            populateSyncCalendars()
             viewModel.refreshHome(false)
             ctx.showToast(R.string.google_tasks_connected_toast)
         }
     }
 
-    private fun syncGoogleTasksNow() {
+    private fun syncGoogleWorkspaceNow() {
         viewLifecycleOwner.lifecycleScope.launch {
             val ctx = context ?: return@launch
             val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx)
@@ -449,13 +453,24 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 startGoogleTasksSignIn()
                 return@launch
             }
-            val synced = GoogleTasksSyncHelper.fetchTasks(token, prefs.googleTasksListId)
-            if (synced == null) {
+            val store = JournalStore(ctx)
+            store.purgeNonGoogleEntries()
+            val syncedTasks = GoogleTasksSyncHelper.fetchTasks(token, prefs.googleTasksListId)
+            if (syncedTasks != null) {
+                GoogleTasksSyncHelper.syncRemoteTasksIntoStore(store, syncedTasks, prefs.googleTasksListId)
+            }
+            val calendarSynced = GoogleCalendarSyncHelper.syncIntoJournal(
+                store = store,
+                accessToken = token,
+                selectedCalendarIds = prefs.selectedGoogleCalendarIds,
+                calendarSelectionConfigured = prefs.googleCalendarIdsConfigured,
+            )
+            if (syncedTasks == null && !calendarSynced) {
                 if (isAdded) ctx.showToast(R.string.google_tasks_sync_failed)
                 return@launch
             }
-            GoogleTasksSyncHelper.syncRemoteTasksIntoStore(JournalStore(ctx), synced, prefs.googleTasksListId)
             if (!isAdded) return@launch
+            populateSyncCalendars()
             viewModel.refreshHome(false)
             ctx.showToast(R.string.google_tasks_synced_toast)
         }
@@ -485,7 +500,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                     prefs.googleTasksListTitle = list.title
                     populateGoogleTasks()
                     dialog.dismiss()
-                    syncGoogleTasksNow()
+                    syncGoogleWorkspaceNow()
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
@@ -495,6 +510,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
     private fun disconnectGoogleTasks() {
         GoogleTasksAuthHelper.signOut(requireContext())
         populateGoogleTasks()
+        populateSyncCalendars()
+        viewModel.refreshHome(false)
         requireContext().showToast(R.string.google_tasks_disconnected_toast)
     }
 

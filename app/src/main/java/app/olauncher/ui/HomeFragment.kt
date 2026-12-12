@@ -49,9 +49,10 @@ import app.olauncher.data.JournalPages
 import app.olauncher.data.JournalStore
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentHomeBinding
-import app.olauncher.helper.CalendarSyncHelper
+import app.olauncher.helper.GoogleCalendarSyncHelper
 import app.olauncher.helper.GoogleTasksAuthHelper
 import app.olauncher.helper.GoogleTasksSyncHelper
+import app.olauncher.helper.GoogleWorkspaceLauncher
 import app.olauncher.helper.ShakeDetector
 import app.olauncher.helper.WeatherHelper
 import app.olauncher.helper.appUsagePermissionGranted
@@ -65,7 +66,6 @@ import app.olauncher.helper.getUserHandleFromString
 import app.olauncher.helper.isPackageInstalled
 import app.olauncher.helper.openAlarmApp
 import app.olauncher.helper.openAppInfo
-import app.olauncher.helper.openCalendar
 import app.olauncher.helper.openCameraApp
 import app.olauncher.helper.openDialerApp
 import app.olauncher.helper.openSearch
@@ -88,8 +88,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var journalPagerAdapter: JournalPagerAdapter? = null
     private var collectionBulletAdapter: JournalBulletAdapter? = null
     private var openCollection: IndexDestination? = null
-    /** Draft Event waiting for calendar permission / picker before it is saved. */
-    private var pendingEventDraft: PendingEventDraft? = null
     private var locationPermissionRequested = false
     private var shakeDetector: ShakeDetector? = null
     private var clearFinishedDialog: Dialog? = null
@@ -97,40 +95,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
-
-    private data class PendingEventDraft(
-        val text: String,
-        val priority: Boolean,
-        val log: JournalLog,
-        val dateKey: String,
-        /** When set, calendar sync attaches to this existing journal entry. */
-        val existingId: String? = null,
-        val calendarId: Long? = null,
-        val timeMinutes: Int? = null,
-    )
-
-    private val calendarPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val granted = grants[Manifest.permission.READ_CALENDAR] == true &&
-            grants[Manifest.permission.WRITE_CALENDAR] == true
-        val draft = pendingEventDraft
-        if (!granted) {
-            pendingEventDraft = null
-            // Still save locally so the bullet isn't lost; just skip calendar sync.
-            if (draft != null) {
-                ensureLocalEventEntry(draft)
-                refreshJournal()
-            }
-            requireContext().showToast(R.string.event_calendar_permission_needed)
-            return@registerForActivityResult
-        }
-        pullCalendarEventsIntoJournal()
-        if (draft != null) {
-            pendingEventDraft = null
-            showCalendarPickerAndSave(draft)
-        }
-    }
 
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -168,7 +132,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             binding.root.findViewById<ImageView>(id).also { it.tag = (index + 1).toString() }
         }
         journalStore = JournalStore(requireContext())
-        journalStore.ensureSampleData()
+        journalStore.purgeNonGoogleEntries()
         initJournalPager()
         initObservers()
         applyHomeScrim()
@@ -200,7 +164,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         super.onResume()
         populateHomeScreen(false)
         viewModel.refreshTopApps()
-        pullCalendarEventsIntoJournal()
+        pullGoogleCalendarIntoJournal()
         pullGoogleTasksIntoJournal()
         refreshJournal()
         viewModel.isOlauncherDefault()
@@ -225,7 +189,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             R.id.weather -> openCalendarApp()
             R.id.setDefaultLauncher -> viewModel.resetLauncherLiveData.call()
             R.id.tvScreenTime -> openScreenTimeDigitalWellbeing()
-            R.id.addBulletButton -> showAddBulletDialog()
+            R.id.addBulletButton -> openNewGoogleTask()
 
             else -> {
                 try { // Launch app
@@ -252,7 +216,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private fun openCalendarApp() {
         if (prefs.calendarAppPackage.isBlank())
-            openCalendar(requireContext())
+            GoogleWorkspaceLauncher.openGoogleCalendarApp(requireContext())
         else
             launchApp(
                 "Calendar",
@@ -393,11 +357,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             store = journalStore,
             prefs = prefs,
             onIndex = { showIndexDialog() },
-            onToggle = { entry -> toggleJournalEntry(entry) },
-            onLongPress = { entry -> showEditBulletDialog(entry) },
+            onToggle = { entry -> handleBulletClick(entry) },
+            onLongPress = { entry -> handleBulletLongPress(entry) },
             onEmptyLongPress = { openSettings() },
             onEmptySwipeUp = { handleSwipeUp() },
             onEmptySwipeDown = { swipeDownAction() },
+            onConnectGoogle = { openSettings() },
         )
         journalPagerAdapter = adapter
         binding.journalPager.adapter = adapter
@@ -462,8 +427,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             overlay.addView(page)
             val bulletList = page.findViewById<RecyclerView>(R.id.bulletList)
             val adapter = JournalBulletAdapter(
-                onToggle = { entry -> toggleJournalEntry(entry) },
-                onLongPress = { entry -> showEditBulletDialog(entry) },
+                onToggle = { entry -> handleBulletClick(entry) },
+                onLongPress = { entry -> handleBulletLongPress(entry) },
             ).also { it.militaryTime = prefs.journalMilitaryTime }
             collectionBulletAdapter = adapter
             bulletList.layoutManager = LinearLayoutManager(requireContext())
@@ -564,371 +529,95 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         )
     }
 
-    private fun showAddBulletDialog() {
-        val calendars = CalendarSyncHelper.listEnabledWritableCalendars(requireContext(), prefs)
-        val collection = openCollection
-        val preselectedTags = when (collection) {
-            is IndexDestination.Tag -> listOf(collection.name)
-            else -> emptyList()
+    private fun openNewGoogleTask() {
+        if (!GoogleWorkspaceLauncher.openNewGoogleTask(requireContext())) {
+            requireContext().showToast(R.string.google_tasks_open_failed)
         }
-        AddBulletDialog.show(
-            context = requireContext(),
-            existingTags = journalStore.getAllTags(),
-            calendars = calendars,
-            preferredCalendarId = prefs.preferredCalendarId,
-            preselectedTags = preselectedTags,
-            onSave = { result ->
-                val (log, dateKey) = resolveScheduleTarget(result.scheduledDateKey)
-                if (result.type == BulletType.EVENT) {
-                    beginEventSave(
-                        text = result.text,
-                        priority = result.priority,
-                        log = log,
-                        dateKey = dateKey,
-                        calendarId = result.calendarId,
-                        timeMinutes = result.timeMinutes,
-                    )
-                } else {
-                    val created = journalStore.add(
-                        text = result.text,
-                        type = result.type,
-                        log = log,
-                        dateKey = dateKey,
-                        priority = result.priority,
-                        tags = result.tags,
-                        timeMinutes = result.timeMinutes,
-                    )
-                    if (created.type == BulletType.TASK) {
-                        pushNewGoogleTask(created)
-                    }
-                    refreshJournal()
+    }
+
+    internal fun handleBulletClick(entry: JournalEntry) {
+        when (entry.type) {
+            BulletType.EVENT -> openCalendarEvent(entry)
+            BulletType.TASK -> toggleJournalEntry(entry)
+            BulletType.NOTE -> {}
+        }
+    }
+
+    internal fun handleBulletLongPress(entry: JournalEntry) {
+        when (entry.type) {
+            BulletType.EVENT -> showEventActionsDialog(entry)
+            BulletType.TASK -> showTaskActionsDialog(entry)
+            BulletType.NOTE -> {}
+        }
+    }
+
+    private fun openCalendarEvent(entry: JournalEntry) {
+        if (!GoogleWorkspaceLauncher.openGoogleCalendarEvent(requireContext(), entry)) {
+            requireContext().showToast(R.string.google_calendar_open_failed)
+        }
+    }
+
+    private fun showEventActionsDialog(entry: JournalEntry) {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += getString(R.string.event_open_in_google_calendar) to { openCalendarEvent(entry) }
+        val conferenceUrl = entry.conferenceLink?.takeIf { it.isNotBlank() }
+        if (conferenceUrl != null) {
+            actions += getString(R.string.event_join_meeting) to {
+                GoogleWorkspaceLauncher.openConferenceLink(requireContext(), conferenceUrl)
+            }
+        }
+        val location = entry.eventLocation?.takeIf { it.isNotBlank() }
+        if (location != null) {
+            actions += getString(R.string.event_open_location_maps) to {
+                GoogleWorkspaceLauncher.openLocationInMaps(requireContext(), location)
+            }
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(entry.displayText(prefs.journalMilitaryTime))
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second.invoke()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showTaskActionsDialog(entry: JournalEntry) {
+        val toggleLabel = getString(
+            if (entry.completed) R.string.task_mark_open else R.string.task_mark_completed
+        )
+        val actions = listOf(
+            getString(R.string.task_open_in_google_tasks) to {
+                if (!GoogleWorkspaceLauncher.openGoogleTasksApp(requireContext())) {
+                    requireContext().showToast(R.string.google_tasks_open_failed)
                 }
             },
+            toggleLabel to { toggleJournalEntry(entry) },
+            getString(R.string.delete_entry) to { deleteJournalEntry(entry) },
         )
+        AlertDialog.Builder(requireContext())
+            .setTitle(entry.text)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second.invoke()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
-    /**
-     * Empty schedule → Unscheduled. A picked day goes to the Daily log for that
-     * dateKey (Monthly already aggregates daily entries for the current month);
-     * days in a later month go to the Future log for that month.
-     */
-    private fun resolveScheduleTarget(scheduledDateKey: String?): Pair<JournalLog, String> {
-        if (scheduledDateKey.isNullOrBlank()) {
-            return JournalLog.UNSCHEDULED to JournalPages.UNSCHEDULED_KEY
-        }
-        val monthKey = scheduledDateKey.take(7)
-        val currentMonth = journalStore.currentMonthKey()
-        return if (monthKey > currentMonth) {
-            JournalLog.FUTURE to monthKey
-        } else {
-            JournalLog.DAILY to scheduledDateKey
-        }
-    }
-
-    private fun showEditBulletDialog(entry: JournalEntry) {
-        val calendars = CalendarSyncHelper.listEnabledWritableCalendars(requireContext(), prefs)
-        AddBulletDialog.show(
-            context = requireContext(),
-            existing = entry,
-            existingTags = journalStore.getAllTags(),
-            calendars = calendars,
-            preferredCalendarId = prefs.preferredCalendarId,
-            onSave = { result ->
-                saveEditedBullet(
-                    original = entry,
-                    text = result.text,
-                    type = result.type,
-                    priority = result.priority,
-                    tags = result.tags,
-                    calendarId = result.calendarId,
-                    scheduledDateKey = result.scheduledDateKey,
-                    timeMinutes = result.timeMinutes,
-                )
-            },
-            onDelete = { deleteJournalEntry(entry) },
-        )
-    }
-
-    private fun saveEditedBullet(
-        original: JournalEntry,
-        text: String,
-        type: BulletType,
-        priority: Boolean,
-        tags: List<String>,
-        calendarId: Long?,
-        scheduledDateKey: String?,
-        timeMinutes: Int?,
-    ) {
-        val linkedTaskId = original.googleTaskId
-        if (!linkedTaskId.isNullOrBlank() && prefs.googleTasksConnected) {
-            val message = if (type == BulletType.TASK) {
-                getString(R.string.google_tasks_confirm_edit, text.trim())
-            } else {
-                getString(R.string.google_tasks_confirm_unlink_delete, original.text)
-            }
-            AlertDialog.Builder(requireContext())
-                .setTitle(R.string.google_tasks_confirm_title)
-                .setMessage(message)
-                .setPositiveButton(R.string.google_tasks_confirm_action) { _, _ ->
-                    applyEditedBullet(
-                        original = original,
-                        text = text,
-                        type = type,
-                        priority = priority,
-                        tags = tags,
-                        calendarId = calendarId,
-                        scheduledDateKey = scheduledDateKey,
-                        timeMinutes = timeMinutes,
-                        syncGoogleTaskConfirmed = true,
-                    )
-                }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
-            return
-        }
-        applyEditedBullet(
-            original = original,
-            text = text,
-            type = type,
-            priority = priority,
-            tags = tags,
-            calendarId = calendarId,
-            scheduledDateKey = scheduledDateKey,
-            timeMinutes = timeMinutes,
-            syncGoogleTaskConfirmed = false,
-        )
-    }
-
-    private fun applyEditedBullet(
-        original: JournalEntry,
-        text: String,
-        type: BulletType,
-        priority: Boolean,
-        tags: List<String>,
-        calendarId: Long?,
-        scheduledDateKey: String?,
-        timeMinutes: Int?,
-        syncGoogleTaskConfirmed: Boolean,
-    ) {
-        val wasEvent = original.type == BulletType.EVENT
-        val (log, dateKey) = resolveScheduleTarget(scheduledDateKey)
-        val updated = journalStore.update(
-            id = original.id,
-            text = text,
-            type = type,
-            priority = priority,
-            tags = tags,
-            log = log,
-            dateKey = dateKey,
-            timeMinutes = timeMinutes,
-            clearTime = timeMinutes == null,
-        ) ?: return
-
-        when {
-            // Newly an event (or still unlinked): sync to the chosen calendar when scheduled.
-            type == BulletType.EVENT && updated.calendarEventId == null -> {
-                if (updated.log != JournalLog.UNSCHEDULED) {
-                    beginEventLinkForExisting(updated, calendarId)
-                    return
-                }
-            }
-            // Still an event with a calendar link: push title change; maybe move calendar.
-            type == BulletType.EVENT && updated.calendarEventId != null -> {
-                if (updated.log == JournalLog.UNSCHEDULED) {
-                    CalendarSyncHelper.deleteEvent(
-                        requireContext(),
-                        updated.calendarEventId,
-                        fromCalendar = updated.fromCalendar,
-                    )
-                    journalStore.setCalendarLink(updated.id, null, null, fromCalendar = false)
-                } else if (calendarId != null && calendarId != updated.calendarId) {
-                    CalendarSyncHelper.deleteEvent(
-                        requireContext(),
-                        updated.calendarEventId,
-                        fromCalendar = updated.fromCalendar,
-                    )
-                    journalStore.setCalendarLink(updated.id, null, null, fromCalendar = false)
-                    beginEventLinkForExisting(
-                        journalStore.getById(updated.id) ?: updated,
-                        calendarId,
-                    )
-                    return
-                } else {
-                    CalendarSyncHelper.updateEvent(requireContext(), updated)
-                }
-            }
-            // Was an event, now something else: drop the calendar event.
-            wasEvent && type != BulletType.EVENT -> {
-                CalendarSyncHelper.deleteEvent(
-                    requireContext(),
-                    original.calendarEventId,
-                    fromCalendar = original.fromCalendar,
-                )
-                journalStore.setCalendarLink(updated.id, null, null, fromCalendar = false)
-            }
-        }
-
-        // Sync Google Tasks changes.
-        when {
-            syncGoogleTaskConfirmed && type == BulletType.TASK && !updated.googleTaskId.isNullOrBlank() -> {
-                pushUpdateGoogleTask(updated)
-            }
-            syncGoogleTaskConfirmed && type != BulletType.TASK && !original.googleTaskId.isNullOrBlank() -> {
-                journalStore.setGoogleTaskLink(updated.id, null, null, fromGoogleTasks = false)
-                pushDeleteGoogleTask(original.googleTaskId, original.googleTaskListId)
-            }
-            type == BulletType.TASK && updated.googleTaskId.isNullOrBlank() -> {
-                pushNewGoogleTask(updated)
-            }
-        }
-        refreshJournal()
-    }
-
-    private fun beginEventLinkForExisting(entry: JournalEntry, calendarId: Long? = null) {
-        val draft = PendingEventDraft(
-            text = entry.text,
-            priority = entry.priority,
-            log = entry.log,
-            dateKey = entry.dateKey,
-            existingId = entry.id,
-            calendarId = calendarId,
-            timeMinutes = entry.timeMinutes,
-        )
-        if (entry.log == JournalLog.UNSCHEDULED) {
-            refreshJournal()
-            return
-        }
-        if (!CalendarSyncHelper.hasCalendarPermissions(requireContext())) {
-            pendingEventDraft = draft
-            calendarPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.READ_CALENDAR,
-                    Manifest.permission.WRITE_CALENDAR,
-                )
+    private fun pullGoogleCalendarIntoJournal() {
+        if (!::journalStore.isInitialized || !prefs.googleTasksConnected) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
+            val changed = GoogleCalendarSyncHelper.syncIntoJournal(
+                store = journalStore,
+                accessToken = token,
+                selectedCalendarIds = prefs.selectedGoogleCalendarIds,
+                calendarSelectionConfigured = prefs.googleCalendarIdsConfigured,
             )
-            refreshJournal()
-            return
-        }
-        finishEventSave(draft)
-    }
-
-    private fun beginEventSave(
-        text: String,
-        priority: Boolean,
-        log: JournalLog,
-        dateKey: String,
-        calendarId: Long? = null,
-        timeMinutes: Int? = null,
-    ) {
-        val draft = PendingEventDraft(
-            text = text,
-            priority = priority,
-            log = log,
-            dateKey = dateKey,
-            calendarId = calendarId,
-            timeMinutes = timeMinutes,
-        )
-        if (log == JournalLog.UNSCHEDULED) {
-            // No date yet — keep local only; Index → Unscheduled.
-            ensureLocalEventEntry(draft)
-            refreshJournal()
-            return
-        }
-        if (!CalendarSyncHelper.hasCalendarPermissions(requireContext())) {
-            pendingEventDraft = draft
-            calendarPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.READ_CALENDAR,
-                    Manifest.permission.WRITE_CALENDAR,
-                )
-            )
-            return
-        }
-        finishEventSave(draft)
-    }
-
-    private fun finishEventSave(draft: PendingEventDraft) {
-        val calendars = CalendarSyncHelper.listEnabledWritableCalendars(requireContext(), prefs)
-        if (calendars.isEmpty()) {
-            ensureLocalEventEntry(draft)
-            refreshJournal()
-            requireContext().showToast(R.string.event_calendar_none)
-            return
-        }
-        val chosenId = draft.calendarId?.takeIf { id -> calendars.any { it.id == id } }
-        if (chosenId != null) {
-            prefs.preferredCalendarId = chosenId
-            saveEventToJournalAndCalendar(draft, chosenId)
-            return
-        }
-        // Fallback: previous post-save picker when no calendar was chosen in the sheet.
-        CalendarPickerDialog.show(
-            context = requireContext(),
-            calendars = calendars,
-            preferredId = prefs.preferredCalendarId,
-            onPick = { calendar ->
-                prefs.preferredCalendarId = calendar.id
-                saveEventToJournalAndCalendar(draft, calendar.id)
-            },
-            onCancel = {
-                ensureLocalEventEntry(draft)
+            if (changed && isAdded && _binding != null) {
                 refreshJournal()
-            },
-        )
-    }
-
-    private fun showCalendarPickerAndSave(draft: PendingEventDraft) {
-        finishEventSave(draft)
-    }
-
-    private fun ensureLocalEventEntry(draft: PendingEventDraft): JournalEntry {
-        val existingId = draft.existingId
-        if (existingId != null) {
-            return journalStore.update(
-                id = existingId,
-                text = draft.text,
-                type = BulletType.EVENT,
-                priority = draft.priority,
-                log = draft.log,
-                dateKey = draft.dateKey,
-                timeMinutes = draft.timeMinutes,
-                clearTime = draft.timeMinutes == null,
-            ) ?: journalStore.add(
-                text = draft.text,
-                type = BulletType.EVENT,
-                log = draft.log,
-                dateKey = draft.dateKey,
-                priority = draft.priority,
-                timeMinutes = draft.timeMinutes,
-            )
+            }
         }
-        return journalStore.add(
-            text = draft.text,
-            type = BulletType.EVENT,
-            log = draft.log,
-            dateKey = draft.dateKey,
-            priority = draft.priority,
-            timeMinutes = draft.timeMinutes,
-        )
-    }
-
-    private fun saveEventToJournalAndCalendar(draft: PendingEventDraft, calendarId: Long) {
-        val entry = ensureLocalEventEntry(draft)
-        val eventId = CalendarSyncHelper.insertEvent(requireContext(), entry, calendarId)
-        if (eventId != null) {
-            journalStore.setCalendarLink(entry.id, eventId, calendarId, fromCalendar = false)
-            requireContext().showToast(R.string.event_synced_to_calendar)
-        } else {
-            requireContext().showToast(R.string.event_calendar_sync_failed)
-        }
-        pullCalendarEventsIntoJournal()
-        refreshJournal()
-    }
-
-    private fun pullCalendarEventsIntoJournal() {
-        if (!::journalStore.isInitialized) return
-        if (!CalendarSyncHelper.hasCalendarPermissions(requireContext())) return
-        CalendarSyncHelper.syncIntoJournal(requireContext(), journalStore)
     }
 
     private fun pullGoogleTasksIntoJournal() {
@@ -1079,13 +768,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 .setNegativeButton(R.string.cancel, null)
                 .show()
             return
-        }
-        if (entry.type == BulletType.EVENT) {
-            CalendarSyncHelper.deleteEvent(
-                requireContext(),
-                entry.calendarEventId,
-                fromCalendar = entry.fromCalendar,
-            )
         }
         journalStore.deleteUserEntry(entry.id)
         requireContext().showToast(R.string.entry_deleted)

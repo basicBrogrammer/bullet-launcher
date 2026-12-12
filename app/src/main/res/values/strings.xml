@@ -226,15 +226,15 @@
     <string name="back_to_daily">Daily</string>
     <string name="cancel">Cancel</string>
     <string name="save">Save</string>
-    <string name="journal_empty_hint">Tap + to add · long-press to ask</string>
-    <string name="journal_monthly_empty">No entries this month yet</string>
+    <string name="journal_empty_hint">Tap + to add a Google Task</string>
+    <string name="journal_monthly_empty">No Google Tasks or Calendar events this month</string>
     <string name="journal_section_empty">—</string>
     <string name="entry_deleted">Entry deleted</string>
     <string name="clear_finished_title">Finished tasks</string>
     <string name="clear_finished_none">No finished tasks to delete.</string>
     <plurals name="clear_finished_message">
-        <item quantity="one">Delete %d finished task? Open tasks, events, and notes stay.</item>
-        <item quantity="other">Delete %d finished tasks? Open tasks, events, and notes stay.</item>
+        <item quantity="one">Delete %d finished task? Open tasks and calendar events stay.</item>
+        <item quantity="other">Delete %d finished tasks? Open tasks and calendar events stay.</item>
     </plurals>
     <plurals name="clear_finished_deleted">
         <item quantity="one">Deleted %d finished task</item>
@@ -248,13 +248,13 @@
     <string name="choose_calendar_subtitle">Which calendar should this event sync to?</string>
     <string name="event_calendar_none">No writable calendars found</string>
     <string name="calendar_events_imported">Calendar events updated</string>
-    <string name="add_bullet">Add bullet</string>
-    <string name="add_bullet_description">Add bullet. Long-press to ask.</string>
-    <string name="app_functions_display_description">Add, complete, and list bullet-journal tasks, events, and notes</string>
+    <string name="add_bullet">New Google Task</string>
+    <string name="add_bullet_description">New task in Google Tasks. Long-press to ask.</string>
+    <string name="app_functions_display_description">Add, complete, and list Google Tasks and Google Calendar items</string>
     <string name="ask_journal">Ask journal</string>
     <string name="ask_journal_title">Ask journal</string>
     <string name="ask_journal_hint">Add buy milk · done standup</string>
-    <string name="ask_journal_examples">add task · done &lt;name&gt; · event at 15:30 · list</string>
+    <string name="ask_journal_examples">add task · done &lt;name&gt; · list</string>
     <string name="ask_journal_ask">Ask</string>
     <string name="ask_journal_download">Download Nano</string>
     <string name="ask_journal_thinking">Working…</string>
@@ -284,29 +284,31 @@
     <string name="time_format_24h">24-hour</string>
     <string name="time_format_12h">12-hour</string>
     <string name="weather_location_permission">Allow location access to show weather</string>
-    <string name="sync_calendars">Calendars to sync</string>
-    <string name="sync_calendars_subtitle">Choose which calendars appear as Event bullets. Other calendars stay in your Calendar app only.</string>
+    <string name="sync_calendars">Google Calendars</string>
+    <string name="sync_calendars_subtitle">Choose which Google Calendars appear on your home screen.</string>
     <string name="sync_calendars_all">All calendars</string>
     <string name="sync_calendars_none">None selected</string>
     <string name="sync_calendars_count">%d selected</string>
-    <string name="sync_calendars_permission">Allow calendar access to choose calendars</string>
+    <string name="sync_calendars_connect_first">Connect Google in Settings first</string>
+    <string name="sync_calendars_none_found">No Google Calendars found</string>
     <string name="home_scrim">Smoky text backdrop</string>
     <string name="done">Done</string>
 
-    <!-- Google Tasks integration -->
-    <string name="google_tasks">Google Tasks</string>
+    <!-- Google Tasks & Calendar integration -->
+    <string name="google_tasks">Google Tasks &amp; Calendar</string>
     <string name="google_tasks_not_connected">Not connected</string>
     <string name="google_tasks_connected_default">Connected</string>
     <string name="google_tasks_connected_list">Connected · %s</string>
     <string name="sign_in_with_google">Sign in with Google</string>
-    <string name="google_tasks_connected_toast">Google Tasks connected</string>
-    <string name="google_tasks_disconnected_toast">Google Tasks disconnected</string>
+    <string name="google_tasks_connected_toast">Google Tasks &amp; Calendar connected</string>
+    <string name="google_tasks_disconnected_toast">Google account disconnected</string>
     <string name="google_tasks_sync_now">Sync now</string>
-    <string name="google_tasks_choose_list">Choose task list</string>
-    <string name="google_tasks_disconnect">Disconnect Google Tasks</string>
-    <string name="google_tasks_synced_toast">Google Tasks synced</string>
-    <string name="google_tasks_auth_failed">Could not sign in to Google Tasks</string>
-    <string name="google_tasks_sync_failed">Could not sync with Google Tasks</string>
+    <string name="google_tasks_choose_list">Choose Google Task list</string>
+    <string name="google_calendar_choose_calendars">Choose Google Calendars</string>
+    <string name="google_tasks_disconnect">Disconnect Google account</string>
+    <string name="google_tasks_synced_toast">Google Tasks &amp; Calendar synced</string>
+    <string name="google_tasks_auth_failed">Could not sign in to Google</string>
+    <string name="google_tasks_sync_failed">Could not sync with Google</string>
     <string name="google_tasks_no_lists">No Google Task lists found</string>
     <string name="google_tasks_confirm_title">Update Google Tasks</string>
     <string name="google_tasks_confirm_complete">Mark \"%s\" as completed in Google Tasks?</string>
@@ -316,4 +318,13 @@
     <string name="google_tasks_confirm_delete">Delete \"%s\" from Google Tasks?</string>
     <string name="google_tasks_confirm_action">Confirm</string>
     <string name="clear_finished_google_tasks_note">\n\n%d synced Google Tasks will also be deleted from Google Tasks.</string>
+    <string name="journal_connect_google_hint">Tap to connect Google Tasks &amp; Calendar</string>
+    <string name="event_open_in_google_calendar">Open in Google Calendar</string>
+    <string name="event_join_meeting">Join video meeting</string>
+    <string name="event_open_location_maps">Open location in Maps</string>
+    <string name="task_open_in_google_tasks">Open in Google Tasks</string>
+    <string name="task_mark_completed">Mark completed</string>
+    <string name="task_mark_open">Reopen task</string>
+    <string name="google_tasks_open_failed">Could not open Google Tasks</string>
+    <string name="google_calendar_open_failed">Could not open Google Calendar</string>
 </resources>

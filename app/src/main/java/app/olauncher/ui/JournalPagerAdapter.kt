@@ -25,6 +25,7 @@ class JournalPagerAdapter(
     private val onEmptyLongPress: () -> Unit,
     private val onEmptySwipeUp: () -> Unit = {},
     private val onEmptySwipeDown: () -> Unit = {},
+    private val onConnectGoogle: () -> Unit = {},
 ) : RecyclerView.Adapter<JournalPagerAdapter.PageVH>() {
 
     private val dayLabelFormat = SimpleDateFormat("d · EEE", Locale.getDefault())
@@ -93,12 +94,19 @@ class JournalPagerAdapter(
             bulletList.adapter = adapter
             indexButton.setOnClickListener { onIndex() }
             // Wallpaper-visible chrome / empty areas open settings on long-press.
-            listOf(logTitle, logSubtitle, emptyHint).forEach { view ->
+            listOf(logTitle, logSubtitle).forEach { view ->
                 view.setWallpaperGestures(
                     onLongPress = onEmptyLongPress,
                     onSwipeUp = onEmptySwipeUp,
                     onSwipeDown = onEmptySwipeDown,
                 )
+            }
+            emptyHint.setOnClickListener {
+                if (!prefs.googleTasksConnected) onConnectGoogle()
+            }
+            emptyHint.setOnLongClickListener {
+                onEmptyLongPress()
+                true
             }
             bulletList.addOnItemTouchListener(
                 EmptySpaceGestureListener(
@@ -164,7 +172,10 @@ class JournalPagerAdapter(
             logSubtitle.text = store.formatDayHeader()
             val entries = store.getForDay(store.todayKey())
             emptyHint.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
-            emptyHint.setText(R.string.journal_empty_hint)
+            emptyHint.setText(
+                if (prefs.googleTasksConnected) R.string.journal_empty_hint
+                else R.string.journal_connect_google_hint
+            )
             adapter.submit(entries.map { JournalListItem.Bullet(it) })
         }
 
@@ -187,7 +198,10 @@ class JournalPagerAdapter(
             }
             todaySectionIndex = todayIndex
             emptyHint.visibility = if (sections.isEmpty()) View.VISIBLE else View.GONE
-            emptyHint.setText(R.string.journal_monthly_empty)
+            emptyHint.setText(
+                if (prefs.googleTasksConnected) R.string.journal_monthly_empty
+                else R.string.journal_connect_google_hint
+            )
             adapter.submit(sections)
             // Re-pin when this page is off-screen (e.g. after refresh). Stay put while browsing it.
             if (currentPage != JournalPages.MONTHLY) {

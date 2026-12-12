@@ -59,7 +59,21 @@ data class JournalEntry(
     val googleTaskListId: String? = null,
     /** True when this task was imported from Google Tasks (e.g. added via "Hey Gemini"). */
     val fromGoogleTasks: Boolean = false,
+    /** Google Calendar event id when synced from Google Calendar API. */
+    val googleCalendarEventId: String? = null,
+    /** Google Calendar id (e.g. "primary" or calendar email) this event belongs to. */
+    val googleCalendarId: String? = null,
+    /** Google Calendar web/deep-link URL (htmlLink with eid) to open this event directly. */
+    val googleCalendarHtmlLink: String? = null,
+    /** Optional Google Meet / video conference URL attached to a Google Calendar event. */
+    val conferenceLink: String? = null,
+    /** Optional physical location attached to a Google Calendar event. */
+    val eventLocation: String? = null,
 ) {
+    /** True when this entry is backed by Google Tasks or Google Calendar. */
+    fun isGoogleBacked(): Boolean =
+        (type == BulletType.TASK && !googleTaskId.isNullOrBlank()) ||
+            (type == BulletType.EVENT && !googleCalendarEventId.isNullOrBlank())
     fun displaySymbol(): String = when {
         type == BulletType.TASK && completed -> "×"
         else -> type.symbol

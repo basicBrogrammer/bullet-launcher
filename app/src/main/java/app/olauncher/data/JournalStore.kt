@@ -215,6 +215,11 @@ class JournalStore(context: Context) {
         googleTaskListId: String? = null,
         fromGoogleTasks: Boolean = false,
         completed: Boolean = false,
+        googleCalendarEventId: String? = null,
+        googleCalendarId: String? = null,
+        googleCalendarHtmlLink: String? = null,
+        conferenceLink: String? = null,
+        eventLocation: String? = null,
     ): JournalEntry {
         val entry = JournalEntry(
             id = UUID.randomUUID().toString(),
@@ -232,6 +237,11 @@ class JournalStore(context: Context) {
             googleTaskId = googleTaskId,
             googleTaskListId = googleTaskListId,
             fromGoogleTasks = fromGoogleTasks,
+            googleCalendarEventId = googleCalendarEventId,
+            googleCalendarId = googleCalendarId,
+            googleCalendarHtmlLink = googleCalendarHtmlLink,
+            conferenceLink = conferenceLink,
+            eventLocation = eventLocation,
         )
         val updated = getAll().toMutableList().apply { add(entry) }
         saveAll(updated)
@@ -443,124 +453,65 @@ class JournalStore(context: Context) {
         return updated
     }
 
+    fun updateSyncedGoogleEvent(
+        id: String,
+        text: String,
+        log: JournalLog,
+        dateKey: String,
+        googleCalendarId: String,
+        htmlLink: String?,
+        conferenceLink: String?,
+        eventLocation: String?,
+        timeMinutes: Int?,
+    ): JournalEntry? {
+        val all = getAll().toMutableList()
+        val index = all.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val current = all[index]
+        val updated = current.copy(
+            text = text,
+            log = log,
+            dateKey = dateKey,
+            googleCalendarId = googleCalendarId,
+            googleCalendarHtmlLink = htmlLink,
+            conferenceLink = conferenceLink,
+            eventLocation = eventLocation,
+            timeMinutes = timeMinutes?.takeIf { it in 0..1439 },
+            fromCalendar = true,
+        )
+        all[index] = updated
+        saveAll(all)
+        return updated
+    }
+
+    /**
+     * Removes all local notes, device CalendarContract events, and local-only tasks,
+     * leaving only entries backed by Google Tasks or Google Calendar.
+     */
+    fun purgeNonGoogleEntries(): Boolean {
+        val all = getAll()
+        val kept = all.filter { it.isGoogleBacked() }
+        if (kept.size == all.size) return false
+        saveAll(kept)
+        return true
+    }
+
+    /** Clears all synced Google Tasks and Google Calendar entries (e.g. on disconnect). */
+    fun clearGoogleEntries() {
+        val remaining = getAll().filterNot { it.isGoogleBacked() }
+        saveAll(remaining)
+    }
+
     fun getById(id: String): JournalEntry? = getAll().find { it.id == id }
 
     /**
-     * First-launch guided walkthrough: seeds sample tasks, events, and notes so
-     * a new home screen already demonstrates rapid logging across Daily,
-     * Monthly, Future, and Unscheduled collections.
+     * Legacy sample-data hook kept as a no-op now that the launcher surfaces only
+     * real Google Tasks and Google Calendar events instead of local sample entries.
      */
     fun ensureSampleData() {
-        if (prefs.getBoolean(KEY_SEEDED, false)) return
-        if (getAll().isNotEmpty()) {
+        if (!prefs.getBoolean(KEY_SEEDED, false)) {
             prefs.edit { putBoolean(KEY_SEEDED, true) }
-            return
         }
-        val today = todayKey()
-        val month = currentMonthKey()
-        val yesterday = offsetDayKey(-1)
-        val tomorrow = offsetDayKey(1)
-
-        // Daily log — mix of types that teaches the bullet legend by example
-        add(
-            "Morning pages",
-            BulletType.TASK,
-            JournalLog.DAILY,
-            today,
-            priority = true,
-            tags = listOf("Personal"),
-        )
-        add(
-            "Team standup",
-            BulletType.EVENT,
-            JournalLog.DAILY,
-            today,
-            timeMinutes = 10 * 60,
-        )
-        add(
-            "Tip: tap a task to complete · long-press to edit",
-            BulletType.NOTE,
-            JournalLog.DAILY,
-            today,
-        )
-        add(
-            "Idea: swipe between Monthly · Daily · Future",
-            BulletType.NOTE,
-            JournalLog.DAILY,
-            today,
-        )
-        add(
-            "Review monthly goals",
-            BulletType.TASK,
-            JournalLog.DAILY,
-            today,
-            tags = listOf("Work"),
-        )
-        add(
-            "Dentist",
-            BulletType.EVENT,
-            JournalLog.DAILY,
-            today,
-            timeMinutes = 15 * 60 + 30,
-        )
-
-        // Monthly log — today plus a couple of nearby days
-        add("Morning pages", BulletType.TASK, JournalLog.MONTHLY, today, priority = true, tags = listOf("Personal"))
-        add("Team standup", BulletType.EVENT, JournalLog.MONTHLY, today, timeMinutes = 10 * 60)
-        add("Grocery run", BulletType.TASK, JournalLog.MONTHLY, yesterday, tags = listOf("Personal"))
-        add("Ship journal home", BulletType.TASK, JournalLog.MONTHLY, tomorrow, tags = listOf("Work"))
-        add("Weekly review", BulletType.NOTE, JournalLog.MONTHLY, tomorrow)
-
-        // Unscheduled inbox + tagged collections (Index)
-        add(
-            "Inbox triage",
-            BulletType.TASK,
-            JournalLog.UNSCHEDULED,
-            JournalPages.UNSCHEDULED_KEY,
-            tags = listOf("Work"),
-        )
-        add(
-            "Read design notes",
-            BulletType.TASK,
-            JournalLog.UNSCHEDULED,
-            JournalPages.UNSCHEDULED_KEY,
-            priority = true,
-            tags = listOf("Personal"),
-        )
-        add(
-            "Tip: open Index for Overdue, Unscheduled, and tags",
-            BulletType.NOTE,
-            JournalLog.UNSCHEDULED,
-            JournalPages.UNSCHEDULED_KEY,
-        )
-
-        // Future log — looking ahead
-        val futureMonths = futureMonthKeys(3)
-        if (futureMonths.size >= 2) {
-            add(
-                "Vacation planning",
-                BulletType.TASK,
-                JournalLog.FUTURE,
-                futureMonths[1],
-                priority = true,
-                tags = listOf("Personal"),
-            )
-            add("Conference", BulletType.EVENT, JournalLog.FUTURE, futureMonths[1])
-            add(
-                "Ship v7",
-                BulletType.TASK,
-                JournalLog.FUTURE,
-                futureMonths.getOrElse(2) { month },
-                tags = listOf("Work"),
-            )
-            add(
-                "Tip: swipe up for top apps · swipe up again for all apps",
-                BulletType.NOTE,
-                JournalLog.FUTURE,
-                futureMonths[1],
-            )
-        }
-        prefs.edit { putBoolean(KEY_SEEDED, true) }
     }
 
     private fun offsetDayKey(days: Int): String {
@@ -607,6 +558,21 @@ class JournalStore(context: Context) {
             if (entry.fromGoogleTasks) {
                 put("fromGoogleTasks", true)
             }
+            if (!entry.googleCalendarEventId.isNullOrBlank()) {
+                put("googleCalendarEventId", entry.googleCalendarEventId)
+            }
+            if (!entry.googleCalendarId.isNullOrBlank()) {
+                put("googleCalendarId", entry.googleCalendarId)
+            }
+            if (!entry.googleCalendarHtmlLink.isNullOrBlank()) {
+                put("googleCalendarHtmlLink", entry.googleCalendarHtmlLink)
+            }
+            if (!entry.conferenceLink.isNullOrBlank()) {
+                put("conferenceLink", entry.conferenceLink)
+            }
+            if (!entry.eventLocation.isNullOrBlank()) {
+                put("eventLocation", entry.eventLocation)
+            }
         }
 
     private fun parseEntry(obj: JSONObject): JournalEntry? {
@@ -630,6 +596,11 @@ class JournalStore(context: Context) {
                 googleTaskId = obj.optString("googleTaskId", "").takeIf { it.isNotBlank() },
                 googleTaskListId = obj.optString("googleTaskListId", "").takeIf { it.isNotBlank() },
                 fromGoogleTasks = obj.optBoolean("fromGoogleTasks", false),
+                googleCalendarEventId = obj.optString("googleCalendarEventId", "").takeIf { it.isNotBlank() },
+                googleCalendarId = obj.optString("googleCalendarId", "").takeIf { it.isNotBlank() },
+                googleCalendarHtmlLink = obj.optString("googleCalendarHtmlLink", "").takeIf { it.isNotBlank() },
+                conferenceLink = obj.optString("conferenceLink", "").takeIf { it.isNotBlank() },
+                eventLocation = obj.optString("eventLocation", "").takeIf { it.isNotBlank() },
             )
         } catch (_: Exception) {
             null

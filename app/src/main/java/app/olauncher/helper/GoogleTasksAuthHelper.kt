@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import app.olauncher.data.JournalStore
 import app.olauncher.data.Prefs
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
@@ -12,17 +13,18 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /**
- * Manages client-side OAuth authorization for Google Tasks using Google Play Services
- * [com.google.android.gms.auth.api.identity.AuthorizationClient].
+ * Manages client-side OAuth authorization for Google Tasks and Google Calendar using
+ * Google Play Services [com.google.android.gms.auth.api.identity.AuthorizationClient].
  *
  * Access tokens are cached strictly in memory (never written to SharedPreferences or disk).
  */
 object GoogleTasksAuthHelper {
 
-    private const val TAG = "GoogleTasksAuth"
+    private const val TAG = "GoogleWorkspaceAuth"
 
     val SCOPES = listOf(
         "https://www.googleapis.com/auth/tasks",
+        "https://www.googleapis.com/auth/calendar.readonly",
     )
 
     @Volatile
@@ -46,6 +48,9 @@ object GoogleTasksAuthHelper {
         prefs.googleTasksConnected = false
         prefs.googleTasksListId = "@default"
         prefs.googleTasksListTitle = ""
+        prefs.googleCalendarIdsConfigured = false
+        prefs.selectedGoogleCalendarIds = emptySet()
+        JournalStore(context).clearGoogleEntries()
     }
 
     private fun buildAuthorizationRequest(): AuthorizationRequest =
