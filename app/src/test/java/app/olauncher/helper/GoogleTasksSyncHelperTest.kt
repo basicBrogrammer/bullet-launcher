@@ -127,4 +127,65 @@ class GoogleTasksSyncHelperTest {
         assertFalse(GoogleTasksSyncHelper.syncRemoteTasksIntoStore(store, remote, "list-1"))
         assertTrue(store.getAll().isEmpty())
     }
+
+    @Test
+    fun encodePathSegment_keepsAtDefaultLiteral() {
+        assertEquals("@default", GoogleTasksSyncHelper.encodePathSegment("@default"))
+        assertEquals("list%20id", GoogleTasksSyncHelper.encodePathSegment("list id"))
+    }
+
+    @Test
+    fun getForDailyView_surfacesTodayEventsOverdueAndOpenUnscheduledTasks() {
+        val today = store.todayKey()
+        store.add(
+            text = "Team sync",
+            type = BulletType.EVENT,
+            log = JournalLog.DAILY,
+            dateKey = today,
+            fromCalendar = true,
+            googleCalendarEventId = "ev-1",
+            googleCalendarId = "primary",
+        )
+        store.add(
+            text = "Overdue task",
+            type = BulletType.TASK,
+            log = JournalLog.DAILY,
+            dateKey = "2020-01-01",
+            googleTaskId = "gt-overdue",
+            googleTaskListId = "@default",
+        )
+        store.add(
+            text = "Open inbox task",
+            type = BulletType.TASK,
+            log = JournalLog.UNSCHEDULED,
+            dateKey = JournalPages.UNSCHEDULED_KEY,
+            googleTaskId = "gt-open",
+            googleTaskListId = "@default",
+        )
+        store.add(
+            text = "Finished inbox task",
+            type = BulletType.TASK,
+            log = JournalLog.UNSCHEDULED,
+            dateKey = JournalPages.UNSCHEDULED_KEY,
+            googleTaskId = "gt-done",
+            googleTaskListId = "@default",
+            completed = true,
+        )
+
+        val daily = store.getForDailyView(today)
+        assertEquals(
+            listOf("Team sync", "Overdue task", "Open inbox task"),
+            daily.map { it.text },
+        )
+    }
+
+    @Test
+    fun formatApiError_explainsDeveloperError() {
+        val msg = GoogleTasksAuthHelper.formatApiError(
+            com.google.android.gms.common.api.CommonStatusCodes.DEVELOPER_ERROR,
+            null,
+        )
+        assertTrue(msg.contains("DEVELOPER_ERROR"))
+        assertTrue(msg.contains("SHA-1"))
+    }
 }

@@ -146,4 +146,32 @@ class GoogleWorkspaceLauncherTest {
         assertEquals(Intent.ACTION_VIEW, launched.action)
         assertEquals(Uri.parse("https://www.google.com/calendar/event?eid=lunch"), launched.data)
     }
+
+    @Test
+    fun mainActivity_keepsSettingsAliveDuringGoogleAuth() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = Prefs(appContext)
+        prefs.firstOpen = false
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val navController = androidx.navigation.Navigation.findNavController(activity, R.id.nav_host_fragment)
+        navController.navigate(R.id.action_mainFragment_to_settingsFragment)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(R.id.settingsFragment, navController.currentDestination?.id)
+
+        val vm = androidx.lifecycle.ViewModelProvider(activity)[app.olauncher.MainViewModel::class.java]
+        vm.isGoogleAuthInProgress = true
+
+        // Simulate Google Play Services account picker covering MainActivity (onUserLeaveHint + onStop).
+        controller.pause().stop()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            "SettingsFragment must stay alive during Google OAuth so ActivityResult callback fires",
+            R.id.settingsFragment,
+            navController.currentDestination?.id,
+        )
+    }
 }

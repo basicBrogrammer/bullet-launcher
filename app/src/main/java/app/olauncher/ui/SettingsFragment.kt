@@ -61,12 +61,27 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
     private val googleTasksConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val token = GoogleTasksAuthHelper.handleAuthorizationResult(requireContext(), result.data)
-        if (!token.isNullOrBlank()) {
-            onGoogleTasksAuthorized(token)
-        } else {
-            populateGoogleTasks()
-            requireContext().showToast(R.string.google_tasks_auth_failed)
+        if (::viewModel.isInitialized) {
+            viewModel.isGoogleAuthInProgress = false
+        }
+        when (val outcome = GoogleTasksAuthHelper.handleAuthorizationResultOutcome(
+            requireContext(),
+            result.resultCode,
+            result.data,
+        )) {
+            is GoogleTasksAuthHelper.AuthOutcome.Authorized -> {
+                onGoogleTasksAuthorized(outcome.accessToken)
+            }
+            is GoogleTasksAuthHelper.AuthOutcome.Failed -> {
+                populateGoogleTasks()
+                populateSyncCalendars()
+                requireContext().showToast(outcome.message, Toast.LENGTH_LONG)
+            }
+            is GoogleTasksAuthHelper.AuthOutcome.NeedsConsent -> {
+                populateGoogleTasks()
+                populateSyncCalendars()
+                requireContext().showToast(R.string.google_tasks_auth_failed, Toast.LENGTH_LONG)
+            }
         }
     }
 
@@ -332,7 +347,12 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             val calendars = GoogleCalendarSyncHelper.fetchCalendars(token)
             if (!isAdded) return@launch
             if (calendars.isEmpty()) {
-                ctx.showToast(R.string.sync_calendars_none_found)
+                val err = GoogleCalendarSyncHelper.lastErrorMessage
+                if (!err.isNullOrBlank()) {
+                    ctx.showToast(err, Toast.LENGTH_LONG)
+                } else {
+                    ctx.showToast(R.string.sync_calendars_none_found)
+                }
                 return@launch
             }
             val labels = calendars.map { it.label() }.toTypedArray()
@@ -405,14 +425,21 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 }
                 is GoogleTasksAuthHelper.AuthOutcome.NeedsConsent -> {
                     try {
+                        viewModel.isGoogleAuthInProgress = true
                         val request = IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build()
                         googleTasksConsentLauncher.launch(request)
-                    } catch (_: Exception) {
-                        if (isAdded) requireContext().showToast(R.string.google_tasks_auth_failed)
+                    } catch (e: Exception) {
+                        viewModel.isGoogleAuthInProgress = false
+                        if (isAdded) {
+                            requireContext().showToast(
+                                e.localizedMessage ?: getString(R.string.google_tasks_auth_failed),
+                                Toast.LENGTH_LONG,
+                            )
+                        }
                     }
                 }
                 is GoogleTasksAuthHelper.AuthOutcome.Failed -> {
-                    if (isAdded) requireContext().showToast(R.string.google_tasks_auth_failed)
+                    if (isAdded) requireContext().showToast(outcome.message, Toast.LENGTH_LONG)
                 }
             }
         }
@@ -430,18 +457,31 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             prefs.googleTasksConnected = true
             val store = JournalStore(ctx)
             store.purgeNonGoogleEntries()
-            GoogleTasksSyncHelper.syncIntoJournal(store, accessToken, prefs.googleTasksListId)
+            val fetchedTasks = GoogleTasksSyncHelper.fetchTasks(accessToken, prefs.googleTasksListId)
+            val tasksError = if (fetchedTasks == null) GoogleTasksSyncHelper.lastErrorMessage else null
+            if (fetchedTasks != null) {
+                GoogleTasksSyncHelper.syncRemoteTasksIntoStore(store, fetchedTasks, prefs.googleTasksListId)
+            }
             GoogleCalendarSyncHelper.syncIntoJournal(
                 store = store,
                 accessToken = accessToken,
                 selectedCalendarIds = prefs.selectedGoogleCalendarIds,
                 calendarSelectionConfigured = prefs.googleCalendarIdsConfigured,
             )
+            val calendarError = GoogleCalendarSyncHelper.lastErrorMessage
             if (!isAdded || _binding == null) return@launch
             populateGoogleTasks()
             populateSyncCalendars()
             viewModel.refreshHome(false)
-            ctx.showToast(R.string.google_tasks_connected_toast)
+            val errors = listOfNotNull(tasksError, calendarError).filter { it.isNotBlank() }
+            if (errors.isNotEmpty()) {
+                ctx.showToast(errors.joinToString(" | "), Toast.LENGTH_LONG)
+            } else {
+                val all = store.getAll()
+                val taskCount = all.count { !it.googleTaskId.isNullOrBlank() }
+                val eventCount = all.count { !it.googleCalendarEventId.isNullOrBlank() }
+                ctx.showToast("Connected: $taskCount tasks, $eventCount events")
+            }
         }
     }
 
@@ -456,23 +496,29 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             val store = JournalStore(ctx)
             store.purgeNonGoogleEntries()
             val syncedTasks = GoogleTasksSyncHelper.fetchTasks(token, prefs.googleTasksListId)
+            val tasksError = if (syncedTasks == null) GoogleTasksSyncHelper.lastErrorMessage else null
             if (syncedTasks != null) {
                 GoogleTasksSyncHelper.syncRemoteTasksIntoStore(store, syncedTasks, prefs.googleTasksListId)
             }
-            val calendarSynced = GoogleCalendarSyncHelper.syncIntoJournal(
+            GoogleCalendarSyncHelper.syncIntoJournal(
                 store = store,
                 accessToken = token,
                 selectedCalendarIds = prefs.selectedGoogleCalendarIds,
                 calendarSelectionConfigured = prefs.googleCalendarIdsConfigured,
             )
-            if (syncedTasks == null && !calendarSynced) {
-                if (isAdded) ctx.showToast(R.string.google_tasks_sync_failed)
-                return@launch
-            }
+            val calendarError = GoogleCalendarSyncHelper.lastErrorMessage
             if (!isAdded) return@launch
             populateSyncCalendars()
             viewModel.refreshHome(false)
-            ctx.showToast(R.string.google_tasks_synced_toast)
+            val errors = listOfNotNull(tasksError, calendarError).filter { it.isNotBlank() }
+            if (errors.isNotEmpty()) {
+                ctx.showToast(errors.joinToString(" | "), Toast.LENGTH_LONG)
+            } else {
+                val all = store.getAll()
+                val taskCount = all.count { !it.googleTaskId.isNullOrBlank() }
+                val eventCount = all.count { !it.googleCalendarEventId.isNullOrBlank() }
+                ctx.showToast("Synced: $taskCount tasks, $eventCount events")
+            }
         }
     }
 
@@ -487,7 +533,12 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             val lists = GoogleTasksSyncHelper.fetchTaskLists(token)
             if (!isAdded) return@launch
             if (lists.isEmpty()) {
-                ctx.showToast(R.string.google_tasks_no_lists)
+                val err = GoogleTasksSyncHelper.lastErrorMessage
+                if (!err.isNullOrBlank()) {
+                    ctx.showToast(err, Toast.LENGTH_LONG)
+                } else {
+                    ctx.showToast(R.string.google_tasks_no_lists)
+                }
                 return@launch
             }
             val labels = lists.map { it.title }.toTypedArray()

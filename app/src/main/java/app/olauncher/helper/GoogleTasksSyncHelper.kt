@@ -28,6 +28,11 @@ object GoogleTasksSyncHelper {
     private const val TAG = "GoogleTasksSync"
     private const val BASE_URL = "https://tasks.googleapis.com/tasks/v1"
     private const val TIMEOUT_MS = 10_000
+    private const val MAX_PAGES = 5
+
+    @Volatile
+    var lastErrorMessage: String? = null
+        private set
 
     data class GoogleTaskList(
         val id: String,
@@ -62,30 +67,41 @@ object GoogleTasksSyncHelper {
         accessToken: String,
         taskListId: String = "@default",
     ): List<RemoteGoogleTask>? = withContext(Dispatchers.IO) {
-        val encodedList = URLEncoder.encode(taskListId, "UTF-8")
-        val url = "$BASE_URL/lists/$encodedList/tasks?showCompleted=true&showHidden=true&maxResults=100"
-        val response = requestJson("GET", url, accessToken) ?: return@withContext null
-        val items = response.optJSONArray("items") ?: return@withContext emptyList()
-        buildList {
-            for (i in 0 until items.length()) {
-                val obj = items.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "").trim()
-                val title = obj.optString("title", "").trim()
-                val deleted = obj.optBoolean("deleted", false)
-                if (id.isEmpty() || title.isEmpty() || deleted) continue
-                add(
-                    RemoteGoogleTask(
-                        id = id,
-                        title = title,
-                        notes = obj.optString("notes", "").takeIf { it.isNotBlank() },
-                        dueDateKey = parseDueDateKey(obj.optString("due", "")),
-                        completed = obj.optString("status", "needsAction") == "completed",
-                        deleted = deleted,
-                        hidden = obj.optBoolean("hidden", false),
+        val encodedList = encodePathSegment(taskListId)
+        val collected = mutableListOf<RemoteGoogleTask>()
+        var pageToken: String? = null
+        var page = 0
+        while (page < MAX_PAGES) {
+            val pageParam = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+            val url = "$BASE_URL/lists/$encodedList/tasks?showCompleted=true&showHidden=true&maxResults=100$pageParam"
+            val response = requestJson("GET", url, accessToken)
+                ?: return@withContext if (page == 0) null else collected
+            val items = response.optJSONArray("items")
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val title = obj.optString("title", "").trim()
+                    val deleted = obj.optBoolean("deleted", false)
+                    if (id.isEmpty() || title.isEmpty() || deleted) continue
+                    collected.add(
+                        RemoteGoogleTask(
+                            id = id,
+                            title = title,
+                            notes = obj.optString("notes", "").takeIf { it.isNotBlank() },
+                            dueDateKey = parseDueDateKey(obj.optString("due", "")),
+                            completed = obj.optString("status", "needsAction") == "completed",
+                            deleted = deleted,
+                            hidden = obj.optBoolean("hidden", false),
+                        )
                     )
-                )
+                }
             }
+            pageToken = response.optString("nextPageToken", "").takeIf { it.isNotBlank() }
+            if (pageToken == null) break
+            page++
         }
+        collected
     }
 
     suspend fun createTask(
@@ -94,7 +110,7 @@ object GoogleTasksSyncHelper {
         entry: JournalEntry,
     ): String? = withContext(Dispatchers.IO) {
         if (entry.type != BulletType.TASK) return@withContext null
-        val encodedList = URLEncoder.encode(taskListId, "UTF-8")
+        val encodedList = encodePathSegment(taskListId)
         val body = buildTaskPayload(entry)
         val response = requestJson("POST", "$BASE_URL/lists/$encodedList/tasks", accessToken, body)
         response?.optString("id", "")?.takeIf { it.isNotBlank() }
@@ -107,8 +123,8 @@ object GoogleTasksSyncHelper {
     ): Boolean = withContext(Dispatchers.IO) {
         val taskId = entry.googleTaskId ?: return@withContext false
         if (entry.type != BulletType.TASK) return@withContext false
-        val encodedList = URLEncoder.encode(taskListId, "UTF-8")
-        val encodedTask = URLEncoder.encode(taskId, "UTF-8")
+        val encodedList = encodePathSegment(taskListId)
+        val encodedTask = encodePathSegment(taskId)
         val body = buildTaskPayload(entry)
         requestJson("PATCH", "$BASE_URL/lists/$encodedList/tasks/$encodedTask", accessToken, body) != null
     }
@@ -119,8 +135,8 @@ object GoogleTasksSyncHelper {
         taskId: String?,
     ): Boolean = withContext(Dispatchers.IO) {
         if (taskId.isNullOrBlank()) return@withContext false
-        val encodedList = URLEncoder.encode(taskListId, "UTF-8")
-        val encodedTask = URLEncoder.encode(taskId, "UTF-8")
+        val encodedList = encodePathSegment(taskListId)
+        val encodedTask = encodePathSegment(taskId)
         requestDelete("$BASE_URL/lists/$encodedList/tasks/$encodedTask", accessToken)
     }
 
@@ -280,22 +296,47 @@ object GoogleTasksSyncHelper {
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
                 GoogleTasksAuthHelper.clearCachedToken()
+                lastErrorMessage = "Tasks auth expired (HTTP 401)"
                 Log.w(TAG, "Google Tasks token expired (401)")
                 return null
             }
             if (code !in 200..299) {
-                Log.w(TAG, "Google Tasks $method $urlString failed with HTTP $code")
+                val errDetail = parseErrorDetail(connection)
+                if (code == HttpURLConnection.HTTP_FORBIDDEN &&
+                    errDetail.contains("insufficient", ignoreCase = true)
+                ) {
+                    GoogleTasksAuthHelper.clearCachedToken()
+                }
+                lastErrorMessage = "Tasks HTTP $code${if (errDetail.isNotBlank()) ": $errDetail" else ""}"
+                Log.w(TAG, "Google Tasks $method $urlString failed: $lastErrorMessage")
                 return null
             }
+            lastErrorMessage = null
             val text = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
                 it.readText()
             }
             if (text.isBlank()) JSONObject() else JSONObject(text)
         } catch (e: Exception) {
+            lastErrorMessage = e.localizedMessage ?: "Tasks network error"
             Log.e(TAG, "Google Tasks $method request error", e)
             null
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    internal fun encodePathSegment(segment: String): String =
+        if (segment == "@default") "@default"
+        else URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+
+    private fun parseErrorDetail(connection: HttpURLConnection): String {
+        return try {
+            val stream = connection.errorStream ?: return ""
+            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val json = JSONObject(body)
+            json.optJSONObject("error")?.optString("message", "").orEmpty().trim()
+        } catch (_: Exception) {
+            ""
         }
     }
 

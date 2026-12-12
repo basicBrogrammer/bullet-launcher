@@ -1,5 +1,6 @@
 package app.olauncher.helper
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,8 @@ import app.olauncher.data.JournalStore
 import app.olauncher.data.Prefs
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -33,7 +36,7 @@ object GoogleTasksAuthHelper {
     sealed class AuthOutcome {
         data class Authorized(val accessToken: String) : AuthOutcome()
         data class NeedsConsent(val pendingIntent: PendingIntent) : AuthOutcome()
-        data class Failed(val message: String) : AuthOutcome()
+        data class Failed(val message: String, val statusCode: Int? = null) : AuthOutcome()
     }
 
     fun getCachedAccessToken(): String? = cachedAccessToken
@@ -59,9 +62,9 @@ object GoogleTasksAuthHelper {
             .build()
 
     /**
-     * Requests authorization for Google Tasks. If consent was already granted, returns
-     * [AuthOutcome.Authorized] immediately; otherwise returns [AuthOutcome.NeedsConsent]
-     * with a [PendingIntent] to launch the system Google consent UI.
+     * Requests authorization for Google Tasks and Google Calendar. If consent was already
+     * granted, returns [AuthOutcome.Authorized] immediately; otherwise returns
+     * [AuthOutcome.NeedsConsent] with a [PendingIntent] to launch the system Google consent UI.
      */
     suspend fun authorize(context: Context): AuthOutcome = suspendCancellableCoroutine { cont ->
         try {
@@ -81,17 +84,20 @@ object GoogleTasksAuthHelper {
                             cont.resume(AuthOutcome.Authorized(token))
                         }
                         else -> {
-                            cont.resume(AuthOutcome.Failed("No access token returned"))
+                            cont.resume(AuthOutcome.Failed("No access token returned by Google Play Services"))
                         }
                     }
                 }
                 .addOnFailureListener { error ->
                     if (!cont.isActive) return@addOnFailureListener
-                    Log.e(TAG, "Google Tasks authorization failed", error)
-                    cont.resume(AuthOutcome.Failed(error.localizedMessage ?: "Authorization failed"))
+                    Log.e(TAG, "Google authorization failed", error)
+                    val apiEx = error as? ApiException
+                    val code = apiEx?.statusCode
+                    val detail = formatApiError(code, error.localizedMessage)
+                    cont.resume(AuthOutcome.Failed(detail, statusCode = code))
                 }
         } catch (e: Exception) {
-            Log.e(TAG, "Google Tasks authorization threw exception", e)
+            Log.e(TAG, "Google authorization threw exception", e)
             if (cont.isActive) {
                 cont.resume(AuthOutcome.Failed(e.localizedMessage ?: "Google Play Services unavailable"))
             }
@@ -99,10 +105,21 @@ object GoogleTasksAuthHelper {
     }
 
     /**
-     * Parses the activity result returned by the Google authorization consent flow.
+     * Parses the activity result returned by the Google authorization consent flow and
+     * preserves diagnostic details when Google Play Services rejects the request.
      */
-    fun handleAuthorizationResult(context: Context, data: Intent?): String? {
-        if (data == null) return null
+    fun handleAuthorizationResultOutcome(
+        context: Context,
+        resultCode: Int,
+        data: Intent?,
+    ): AuthOutcome {
+        if (data == null) {
+            return if (resultCode == Activity.RESULT_CANCELED) {
+                AuthOutcome.Failed("Sign-in canceled or dismissed")
+            } else {
+                AuthOutcome.Failed("Google sign-in returned no data (code $resultCode)")
+            }
+        }
         return try {
             val result = Identity.getAuthorizationClient(context)
                 .getAuthorizationResultFromIntent(data)
@@ -110,19 +127,31 @@ object GoogleTasksAuthHelper {
             if (!token.isNullOrBlank()) {
                 cachedAccessToken = token
                 Prefs(context).googleTasksConnected = true
-                token
+                AuthOutcome.Authorized(token)
             } else {
-                null
+                AuthOutcome.Failed("Google returned an empty access token")
             }
+        } catch (e: ApiException) {
+            Log.e(TAG, "Authorization result ApiException (${e.statusCode})", e)
+            AuthOutcome.Failed(formatApiError(e.statusCode, e.localizedMessage), statusCode = e.statusCode)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse authorization result", e)
-            null
+            AuthOutcome.Failed(e.localizedMessage ?: "Authorization failed")
         }
     }
 
     /**
+     * Convenience wrapper returning just the token string when authorized.
+     */
+    fun handleAuthorizationResult(context: Context, data: Intent?): String? =
+        when (val outcome = handleAuthorizationResultOutcome(context, Activity.RESULT_OK, data)) {
+            is AuthOutcome.Authorized -> outcome.accessToken
+            else -> null
+        }
+
+    /**
      * Returns an in-memory access token or attempts a silent refresh if the user previously
-     * connected Google Tasks. Returns null without prompting if consent is required.
+     * connected Google. Returns null without prompting if consent is required.
      */
     suspend fun getAccessTokenSilently(context: Context): String? {
         cachedAccessToken?.let { return it }
@@ -130,6 +159,24 @@ object GoogleTasksAuthHelper {
         return when (val outcome = authorize(context)) {
             is AuthOutcome.Authorized -> outcome.accessToken
             else -> null
+        }
+    }
+
+    internal fun formatApiError(statusCode: Int?, fallbackMessage: String?): String {
+        return when (statusCode) {
+            CommonStatusCodes.DEVELOPER_ERROR ->
+                "OAuth config mismatch (DEVELOPER_ERROR 10): register this app's package & SHA-1 in Google Cloud"
+            CommonStatusCodes.CANCELED ->
+                "Google sign-in was canceled"
+            CommonStatusCodes.NETWORK_ERROR ->
+                "Network error during Google sign-in"
+            CommonStatusCodes.SIGN_IN_REQUIRED ->
+                "Google sign-in required"
+            null -> fallbackMessage?.takeIf { it.isNotBlank() } ?: "Authorization failed"
+            else -> {
+                val name = CommonStatusCodes.getStatusCodeString(statusCode)
+                fallbackMessage?.takeIf { it.isNotBlank() } ?: "$name ($statusCode)"
+            }
         }
     }
 }

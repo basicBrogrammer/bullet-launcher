@@ -105,6 +105,19 @@ class JournalStore(context: Context) {
             .filter { it.log == JournalLog.DAILY && it.dateKey == dateKey }
             .sortedWith(dayEntryComparator)
 
+    /**
+     * Returns entries shown on the home Daily log: today's scheduled events and tasks,
+     * followed by open overdue tasks and open unscheduled Google Tasks (which otherwise
+     * have no due date).
+     */
+    fun getForDailyView(dateKey: String = todayKey()): List<JournalEntry> {
+        val todayEntries = getForDay(dateKey)
+        val seen = todayEntries.mapTo(mutableSetOf()) { it.id }
+        val overdue = getOverdue().filter { seen.add(it.id) }
+        val unscheduled = getUnscheduled().filter { !it.completed && seen.add(it.id) }
+        return todayEntries + overdue + unscheduled
+    }
+
     fun getForMonth(monthKey: String): List<JournalEntry> =
         getAll()
             .filter {

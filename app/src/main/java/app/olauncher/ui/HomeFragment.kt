@@ -164,8 +164,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         super.onResume()
         populateHomeScreen(false)
         viewModel.refreshTopApps()
-        pullGoogleCalendarIntoJournal()
-        pullGoogleTasksIntoJournal()
+        pullGoogleWorkspaceIntoJournal()
         refreshJournal()
         viewModel.isOlauncherDefault()
         if (prefs.showStatusBar) showStatusBar()
@@ -603,34 +602,23 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             .show()
     }
 
-    private fun pullGoogleCalendarIntoJournal() {
+    private fun pullGoogleWorkspaceIntoJournal() {
         if (!::journalStore.isInitialized || !prefs.googleTasksConnected) return
         viewLifecycleOwner.lifecycleScope.launch {
             val ctx = context ?: return@launch
             val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
-            val changed = GoogleCalendarSyncHelper.syncIntoJournal(
+            val calendarChanged = GoogleCalendarSyncHelper.syncIntoJournal(
                 store = journalStore,
                 accessToken = token,
                 selectedCalendarIds = prefs.selectedGoogleCalendarIds,
                 calendarSelectionConfigured = prefs.googleCalendarIdsConfigured,
             )
-            if (changed && isAdded && _binding != null) {
-                refreshJournal()
-            }
-        }
-    }
-
-    private fun pullGoogleTasksIntoJournal() {
-        if (!::journalStore.isInitialized || !prefs.googleTasksConnected) return
-        viewLifecycleOwner.lifecycleScope.launch {
-            val ctx = context ?: return@launch
-            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
-            val changed = GoogleTasksSyncHelper.syncIntoJournal(
+            val tasksChanged = GoogleTasksSyncHelper.syncIntoJournal(
                 store = journalStore,
                 accessToken = token,
                 taskListId = prefs.googleTasksListId,
             )
-            if (changed && isAdded && _binding != null) {
+            if ((calendarChanged || tasksChanged) && isAdded && _binding != null) {
                 refreshJournal()
             }
         }

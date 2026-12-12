@@ -170,7 +170,7 @@ class JournalPagerAdapter(
             resetListPadding()
             logTitle.setText(R.string.daily_log)
             logSubtitle.text = store.formatDayHeader()
-            val entries = store.getForDay(store.todayKey())
+            val entries = store.getForDailyView(store.todayKey())
             emptyHint.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
             emptyHint.setText(
                 if (prefs.googleTasksConnected) R.string.journal_empty_hint

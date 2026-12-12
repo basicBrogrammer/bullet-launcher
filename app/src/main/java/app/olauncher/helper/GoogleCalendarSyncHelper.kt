@@ -30,6 +30,11 @@ object GoogleCalendarSyncHelper {
     private const val BASE_URL = "https://www.googleapis.com/calendar/v3"
     private const val TIMEOUT_MS = 10_000
     private const val FUTURE_MONTHS = 6
+    private const val MAX_PAGES = 5
+
+    @Volatile
+    var lastErrorMessage: String? = null
+        private set
 
     data class GoogleCalendar(
         val id: String,
@@ -85,20 +90,31 @@ object GoogleCalendarSyncHelper {
         timeMaxIso: String,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): List<RemoteGoogleEvent>? = withContext(Dispatchers.IO) {
-        val encodedCal = URLEncoder.encode(calendarId, "UTF-8")
+        val encodedCal = URLEncoder.encode(calendarId, "UTF-8").replace("+", "%20")
         val encodedMin = URLEncoder.encode(timeMinIso, "UTF-8")
         val encodedMax = URLEncoder.encode(timeMaxIso, "UTF-8")
-        val url = "$BASE_URL/calendars/$encodedCal/events" +
-            "?singleEvents=true&orderBy=startTime&maxResults=250" +
-            "&timeMin=$encodedMin&timeMax=$encodedMax"
-        val response = requestJson(url, accessToken) ?: return@withContext null
-        val items = response.optJSONArray("items") ?: return@withContext emptyList()
-        buildList {
-            for (i in 0 until items.length()) {
-                val obj = items.optJSONObject(i) ?: continue
-                parseEventObject(obj, calendarId, timeZone)?.let { add(it) }
+        val collected = mutableListOf<RemoteGoogleEvent>()
+        var pageToken: String? = null
+        var page = 0
+        while (page < MAX_PAGES) {
+            val pageParam = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+            val url = "$BASE_URL/calendars/$encodedCal/events" +
+                "?singleEvents=true&orderBy=startTime&maxResults=250" +
+                "&timeMin=$encodedMin&timeMax=$encodedMax$pageParam"
+            val response = requestJson(url, accessToken)
+                ?: return@withContext if (page == 0) null else collected
+            val items = response.optJSONArray("items")
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    parseEventObject(obj, calendarId, timeZone)?.let { collected.add(it) }
+                }
             }
+            pageToken = response.optString("nextPageToken", "").takeIf { it.isNotBlank() }
+            if (pageToken == null) break
+            page++
         }
+        collected
     }
 
     /**
@@ -347,22 +363,43 @@ object GoogleCalendarSyncHelper {
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
                 GoogleTasksAuthHelper.clearCachedToken()
+                lastErrorMessage = "Calendar auth expired (HTTP 401)"
                 Log.w(TAG, "Google Calendar token expired (401)")
                 return null
             }
             if (code !in 200..299) {
-                Log.w(TAG, "Google Calendar GET $urlString failed with HTTP $code")
+                val errDetail = parseErrorDetail(connection)
+                if (code == HttpURLConnection.HTTP_FORBIDDEN &&
+                    errDetail.contains("insufficient", ignoreCase = true)
+                ) {
+                    GoogleTasksAuthHelper.clearCachedToken()
+                }
+                lastErrorMessage = "Calendar HTTP $code${if (errDetail.isNotBlank()) ": $errDetail" else ""}"
+                Log.w(TAG, "Google Calendar GET $urlString failed: $lastErrorMessage")
                 return null
             }
+            lastErrorMessage = null
             val text = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
                 it.readText()
             }
             if (text.isBlank()) JSONObject() else JSONObject(text)
         } catch (e: Exception) {
+            lastErrorMessage = e.localizedMessage ?: "Calendar network error"
             Log.e(TAG, "Google Calendar GET request error", e)
             null
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun parseErrorDetail(connection: HttpURLConnection): String {
+        return try {
+            val stream = connection.errorStream ?: return ""
+            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val json = JSONObject(body)
+            json.optJSONObject("error")?.optString("message", "").orEmpty().trim()
+        } catch (_: Exception) {
+            ""
         }
     }
 }

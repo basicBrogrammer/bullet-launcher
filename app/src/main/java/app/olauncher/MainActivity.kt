@@ -147,11 +147,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onNewIntent(intent: Intent?) {
-        // Home button for recents feature disabled
-        // val alreadyHome = navController.currentDestination?.id == R.id.mainFragment
+        // Explicit Home press should still return home even if an auth sheet was abandoned.
+        viewModel.isGoogleAuthInProgress = false
         backToHomeScreen()
-        // if (alreadyHome && isResumed && prefs.homeButtonShowRecents)
-        //     viewModel.showRecentApps.call()
         super.onNewIntent(intent)
     }
 
@@ -327,7 +325,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun backToHomeScreen() {
-        if (viewModel.isPrivateSpaceToggling) return
+        if (viewModel.isPrivateSpaceToggling || viewModel.isGoogleAuthInProgress) return
         binding.messageLayout.visibility = View.GONE
         viewModel.backToHome.call()
         if (navController.currentDestination?.id != R.id.mainFragment)
