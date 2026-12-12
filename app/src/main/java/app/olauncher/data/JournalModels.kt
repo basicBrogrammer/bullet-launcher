@@ -53,6 +53,12 @@ data class JournalEntry(
     val tags: List<String> = emptyList(),
     /** Minutes from midnight when timed; null = all-day / no time. */
     val timeMinutes: Int? = null,
+    /** Google Tasks task id when synced with Google Tasks. */
+    val googleTaskId: String? = null,
+    /** Google Tasks task list id (e.g. "@default") when synced with Google Tasks. */
+    val googleTaskListId: String? = null,
+    /** True when this task was imported from Google Tasks (e.g. added via "Hey Gemini"). */
+    val fromGoogleTasks: Boolean = false,
 ) {
     fun displaySymbol(): String = when {
         type == BulletType.TASK && completed -> "×"

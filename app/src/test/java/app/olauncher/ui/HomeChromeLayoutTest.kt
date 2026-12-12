@@ -57,7 +57,7 @@ class HomeChromeLayoutTest {
         shadowOf(Looper.getMainLooper()).idle()
         val expandedSheetHeight = activity.findViewById<View>(R.id.homeAppsBottomSheet).height
 
-        activity.findViewById<View>(R.id.homeApp13).performClick()
+        findHomeFragment(activity).handleSwipeUp()
         val overlay = activity.findViewById<View>(R.id.appDrawerOverlay)
         assertEquals(View.VISIBLE, overlay.visibility)
         shadowOf(Looper.getMainLooper()).idle()
@@ -98,5 +98,11 @@ class HomeChromeLayoutTest {
         prefs.homeAppsNum = 15
         prefs.homeAppsSheetExpanded = expanded
         return Robolectric.buildActivity(MainActivity::class.java).setup().get()
+    }
+
+    private fun findHomeFragment(activity: MainActivity): HomeFragment {
+        val navHost = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+            ?: error("nav_host_fragment not found")
+        return navHost.childFragmentManager.fragments.filterIsInstance<HomeFragment>().first()
     }
 }

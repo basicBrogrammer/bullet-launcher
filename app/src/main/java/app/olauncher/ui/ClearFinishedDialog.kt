@@ -18,7 +18,12 @@ import app.olauncher.R
  */
 object ClearFinishedDialog {
 
-    fun show(context: Context, finishedCount: Int, onConfirm: () -> Unit): Dialog {
+    fun show(
+        context: Context,
+        finishedCount: Int,
+        googleTasksCount: Int = 0,
+        onConfirm: () -> Unit,
+    ): Dialog {
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_clear_finished, null)
@@ -33,11 +38,16 @@ object ClearFinishedDialog {
             confirm.visibility = View.GONE
             cancel.setText(R.string.done)
         } else {
-            message.text = context.resources.getQuantityString(
+            val baseText = context.resources.getQuantityString(
                 R.plurals.clear_finished_message,
                 finishedCount,
                 finishedCount,
             )
+            message.text = if (googleTasksCount > 0) {
+                baseText + context.getString(R.string.clear_finished_google_tasks_note, googleTasksCount)
+            } else {
+                baseText
+            }
             confirm.setOnClickListener {
                 dialog.dismiss()
                 onConfirm()

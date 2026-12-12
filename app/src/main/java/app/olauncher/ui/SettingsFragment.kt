@@ -14,19 +14,24 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import app.olauncher.BuildConfig
 import app.olauncher.MainViewModel
 import app.olauncher.R
 import app.olauncher.data.Constants
+import app.olauncher.data.JournalStore
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentSettingsBinding
 import app.olauncher.helper.CalendarSyncHelper
+import app.olauncher.helper.GoogleTasksAuthHelper
+import app.olauncher.helper.GoogleTasksSyncHelper
 import app.olauncher.helper.IconPackHelper
 import app.olauncher.helper.animateAlpha
 import app.olauncher.helper.appUsagePermissionGranted
@@ -41,6 +46,7 @@ import app.olauncher.helper.openUrl
 import app.olauncher.helper.setPlainWallpaper
 import app.olauncher.helper.showToast
 import app.olauncher.listener.DeviceAdmin
+import kotlinx.coroutines.launch
 
 class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListener {
 
@@ -61,6 +67,18 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             showSyncCalendarPicker()
         } else {
             requireContext().showToast(R.string.sync_calendars_permission)
+        }
+    }
+
+    private val googleTasksConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val token = GoogleTasksAuthHelper.handleAuthorizationResult(requireContext(), result.data)
+        if (!token.isNullOrBlank()) {
+            onGoogleTasksAuthorized(token)
+        } else {
+            populateGoogleTasks()
+            requireContext().showToast(R.string.google_tasks_auth_failed)
         }
     }
 
@@ -93,6 +111,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         populateJournalTimeFormat()
         populateHomeScrim()
         populateSyncCalendars()
+        populateGoogleTasks()
         populateSwipeApps()
         populateSwipeDownAction()
         initClickListeners()
@@ -122,6 +141,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             R.id.dailyWallpaper -> toggleDailyWallpaperUpdate()
             R.id.homeScrim -> toggleHomeScrim()
             R.id.syncCalendars -> openSyncCalendarPicker()
+            R.id.googleTasksSignInButton -> startGoogleTasksSignIn()
+            R.id.googleTasksStatus -> handleGoogleTasksStatusClick()
             R.id.statusBar -> toggleStatusBar()
             R.id.dateTime -> binding.dateTimeSelectLayout.visibility = View.VISIBLE
             R.id.dateTimeOn -> toggleDateTime(Constants.DateTime.ON)
@@ -175,6 +196,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.dailyWallpaper.setOnClickListener(this)
         binding.homeScrim.setOnClickListener(this)
         binding.syncCalendars.setOnClickListener(this)
+        binding.googleTasksSignInButton.setOnClickListener(this)
+        binding.googleTasksStatus.setOnClickListener(this)
         binding.statusBar.setOnClickListener(this)
         binding.dateTime.setOnClickListener(this)
         binding.dateTimeOn.setOnClickListener(this)
@@ -343,6 +366,136 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private fun populateGoogleTasks() {
+        val connected = prefs.googleTasksConnected
+        binding.googleTasksSignInButton.isVisible = !connected
+        binding.googleTasksStatus.text = when {
+            !connected -> getString(R.string.google_tasks_not_connected)
+            prefs.googleTasksListTitle.isNotBlank() ->
+                getString(R.string.google_tasks_connected_list, prefs.googleTasksListTitle)
+            else -> getString(R.string.google_tasks_connected_default)
+        }
+    }
+
+    private fun handleGoogleTasksStatusClick() {
+        if (!prefs.googleTasksConnected) {
+            startGoogleTasksSignIn()
+            return
+        }
+        val options = arrayOf(
+            getString(R.string.google_tasks_sync_now),
+            getString(R.string.google_tasks_choose_list),
+            getString(R.string.google_tasks_disconnect),
+        )
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.google_tasks)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> syncGoogleTasksNow()
+                    1 -> showGoogleTasksListPicker()
+                    2 -> disconnectGoogleTasks()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun startGoogleTasksSignIn() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            when (val outcome = GoogleTasksAuthHelper.authorize(requireContext())) {
+                is GoogleTasksAuthHelper.AuthOutcome.Authorized -> {
+                    onGoogleTasksAuthorized(outcome.accessToken)
+                }
+                is GoogleTasksAuthHelper.AuthOutcome.NeedsConsent -> {
+                    try {
+                        val request = IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build()
+                        googleTasksConsentLauncher.launch(request)
+                    } catch (_: Exception) {
+                        if (isAdded) requireContext().showToast(R.string.google_tasks_auth_failed)
+                    }
+                }
+                is GoogleTasksAuthHelper.AuthOutcome.Failed -> {
+                    if (isAdded) requireContext().showToast(R.string.google_tasks_auth_failed)
+                }
+            }
+        }
+    }
+
+    private fun onGoogleTasksAuthorized(accessToken: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val lists = GoogleTasksSyncHelper.fetchTaskLists(accessToken)
+            val chosen = lists.firstOrNull { it.id == prefs.googleTasksListId } ?: lists.firstOrNull()
+            if (chosen != null) {
+                prefs.googleTasksListId = chosen.id
+                prefs.googleTasksListTitle = chosen.title
+            }
+            prefs.googleTasksConnected = true
+            GoogleTasksSyncHelper.syncIntoJournal(JournalStore(ctx), accessToken, prefs.googleTasksListId)
+            if (!isAdded || _binding == null) return@launch
+            populateGoogleTasks()
+            viewModel.refreshHome(false)
+            ctx.showToast(R.string.google_tasks_connected_toast)
+        }
+    }
+
+    private fun syncGoogleTasksNow() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx)
+            if (token.isNullOrBlank()) {
+                startGoogleTasksSignIn()
+                return@launch
+            }
+            val synced = GoogleTasksSyncHelper.fetchTasks(token, prefs.googleTasksListId)
+            if (synced == null) {
+                if (isAdded) ctx.showToast(R.string.google_tasks_sync_failed)
+                return@launch
+            }
+            GoogleTasksSyncHelper.syncRemoteTasksIntoStore(JournalStore(ctx), synced, prefs.googleTasksListId)
+            if (!isAdded) return@launch
+            viewModel.refreshHome(false)
+            ctx.showToast(R.string.google_tasks_synced_toast)
+        }
+    }
+
+    private fun showGoogleTasksListPicker() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx)
+            if (token.isNullOrBlank()) {
+                startGoogleTasksSignIn()
+                return@launch
+            }
+            val lists = GoogleTasksSyncHelper.fetchTaskLists(token)
+            if (!isAdded) return@launch
+            if (lists.isEmpty()) {
+                ctx.showToast(R.string.google_tasks_no_lists)
+                return@launch
+            }
+            val labels = lists.map { it.title }.toTypedArray()
+            val selected = lists.indexOfFirst { it.id == prefs.googleTasksListId }.coerceAtLeast(0)
+            AlertDialog.Builder(ctx)
+                .setTitle(R.string.google_tasks_choose_list)
+                .setSingleChoiceItems(labels, selected) { dialog, which ->
+                    val list = lists[which]
+                    prefs.googleTasksListId = list.id
+                    prefs.googleTasksListTitle = list.title
+                    populateGoogleTasks()
+                    dialog.dismiss()
+                    syncGoogleTasksNow()
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun disconnectGoogleTasks() {
+        GoogleTasksAuthHelper.signOut(requireContext())
+        populateGoogleTasks()
+        requireContext().showToast(R.string.google_tasks_disconnected_toast)
     }
 
     private fun showStatusBar() {

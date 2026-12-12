@@ -376,15 +376,9 @@ class GuidedWalkthroughDemoTest {
         val visibleCount = if (expanded) homeApps.size else 5
         homeApps.forEachIndexed { index, (id, label) ->
             root.findViewById<ImageView>(id).apply {
-                if (index + 1 == Constants.HOME_DRAWER_SLOT) {
-                    setImageDrawable(BitmapDrawable(resources, drawerIcon(iconPx)))
-                    setBlackAndWhite(false)
-                    contentDescription = "App drawer"
-                } else {
-                    setImageDrawable(BitmapDrawable(resources, appIcon(label, iconPx, index)))
-                    setBlackAndWhite(true)
-                    contentDescription = label
-                }
+                setImageDrawable(BitmapDrawable(resources, appIcon(label, iconPx, index)))
+                setBlackAndWhite(true)
+                contentDescription = label
                 visibility = if (index < visibleCount) View.VISIBLE else View.GONE
             }
         }

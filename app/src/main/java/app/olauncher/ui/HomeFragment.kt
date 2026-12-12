@@ -2,6 +2,7 @@ package app.olauncher.ui
 
 import android.Manifest
 import android.animation.LayoutTransition
+import android.app.AlertDialog
 import android.app.Dialog
 import android.app.admin.DevicePolicyManager
 import android.content.ClipDescription
@@ -49,6 +50,8 @@ import app.olauncher.data.JournalStore
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentHomeBinding
 import app.olauncher.helper.CalendarSyncHelper
+import app.olauncher.helper.GoogleTasksAuthHelper
+import app.olauncher.helper.GoogleTasksSyncHelper
 import app.olauncher.helper.ShakeDetector
 import app.olauncher.helper.WeatherHelper
 import app.olauncher.helper.appUsagePermissionGranted
@@ -61,6 +64,7 @@ import app.olauncher.helper.getShortcutIconDrawable
 import app.olauncher.helper.getUserHandleFromString
 import app.olauncher.helper.isPackageInstalled
 import app.olauncher.helper.openAlarmApp
+import app.olauncher.helper.openAppInfo
 import app.olauncher.helper.openCalendar
 import app.olauncher.helper.openCameraApp
 import app.olauncher.helper.openDialerApp
@@ -89,6 +93,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var locationPermissionRequested = false
     private var shakeDetector: ShakeDetector? = null
     private var clearFinishedDialog: Dialog? = null
+    private var dockApps: List<AppModel.App> = emptyList()
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
@@ -194,7 +199,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     override fun onResume() {
         super.onResume()
         populateHomeScreen(false)
+        viewModel.refreshTopApps()
         pullCalendarEventsIntoJournal()
+        pullGoogleTasksIntoJournal()
         refreshJournal()
         viewModel.isOlauncherDefault()
         if (prefs.showStatusBar) showStatusBar()
@@ -259,10 +266,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         when {
             view.id in homeAppViewIds -> {
                 val location = view.tag.toString().toInt()
-                if (location == Constants.HOME_DRAWER_SLOT) {
-                    openAppDrawerOverlay(Constants.FLAG_LAUNCH_APP)
+                val rankedApp = dockApps.getOrNull(location - 1)
+                if (rankedApp != null) {
+                    openAppInfo(requireContext(), rankedApp.user, rankedApp.appPackage)
                 } else {
-                    showAppList(location, prefs.getAppName(location).isNotEmpty(), true)
+                    val pkg = prefs.getAppPackage(location)
+                    if (pkg.isNotBlank()) {
+                        openAppInfo(
+                            requireContext(),
+                            getUserHandleFromString(requireContext(), prefs.getAppUser(location)),
+                            pkg,
+                        )
+                    } else {
+                        openAppDrawerOverlay(Constants.FLAG_LAUNCH_APP)
+                    }
                 }
             }
             view.id == R.id.clock -> {
@@ -309,6 +326,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
         viewModel.refreshHome.observe(viewLifecycleOwner) {
             populateHomeScreen(it)
+            refreshJournal()
+        }
+        viewModel.topApps.observe(viewLifecycleOwner) { apps ->
+            dockApps = apps.orEmpty()
+            renderHomeAppsDock()
         }
         viewModel.isOlauncherDefault.observe(viewLifecycleOwner, Observer {
             if (it != true) {
@@ -374,10 +396,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             onToggle = { entry -> toggleJournalEntry(entry) },
             onLongPress = { entry -> showEditBulletDialog(entry) },
             onEmptyLongPress = { openSettings() },
-            onEmptySwipeUp = {
-                if (binding.appDrawerOverlay.isVisible) return@JournalPagerAdapter
-                if (!prefs.homeAppsSheetExpanded) setHomeAppsSheetExpanded(true)
-            },
+            onEmptySwipeUp = { handleSwipeUp() },
             onEmptySwipeDown = { swipeDownAction() },
         )
         journalPagerAdapter = adapter
@@ -392,13 +411,22 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         // Gap between clock and weather (and any uncovered header chrome).
         binding.dateTimeLayout.setWallpaperGestures(
             onLongPress = { openSettings() },
-            onSwipeUp = {
-                if (!binding.appDrawerOverlay.isVisible && !prefs.homeAppsSheetExpanded) {
-                    setHomeAppsSheetExpanded(true)
-                }
-            },
+            onSwipeUp = { handleSwipeUp() },
             onSwipeDown = { swipeDownAction() },
         )
+    }
+
+    /**
+     * 1st swipe up: opens the small 3-row top-apps drawer.
+     * 2nd swipe up (while small drawer is open): opens the full app drawer overlay.
+     */
+    internal fun handleSwipeUp() {
+        if (binding.appDrawerOverlay.isVisible) return
+        if (!prefs.homeAppsSheetExpanded) {
+            setHomeAppsSheetExpanded(true)
+        } else {
+            openAppDrawerOverlay(Constants.FLAG_LAUNCH_APP)
+        }
     }
 
     private fun openSettings() {
@@ -448,11 +476,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             ).forEach { view ->
                 view.setWallpaperGestures(
                     onLongPress = { openSettings() },
-                    onSwipeUp = {
-                        if (!binding.appDrawerOverlay.isVisible && !prefs.homeAppsSheetExpanded) {
-                            setHomeAppsSheetExpanded(true)
-                        }
-                    },
+                    onSwipeUp = { handleSwipeUp() },
                     onSwipeDown = { swipeDownAction() },
                 )
             }
@@ -460,21 +484,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 EmptySpaceGestureListener(
                     recyclerView = bulletList,
                     onLongPress = { openSettings() },
-                    onSwipeUp = {
-                        if (!binding.appDrawerOverlay.isVisible && !prefs.homeAppsSheetExpanded) {
-                            setHomeAppsSheetExpanded(true)
-                        }
-                    },
+                    onSwipeUp = { handleSwipeUp() },
                     onSwipeDown = { swipeDownAction() },
                 )
             )
             page.setWallpaperGestures(
                 onLongPress = { openSettings() },
-                onSwipeUp = {
-                    if (!binding.appDrawerOverlay.isVisible && !prefs.homeAppsSheetExpanded) {
-                        setHomeAppsSheetExpanded(true)
-                    }
-                },
+                onSwipeUp = { handleSwipeUp() },
                 onSwipeDown = { swipeDownAction() },
             )
         }
@@ -529,6 +545,21 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             context = requireContext(),
             scope = viewLifecycleOwner.lifecycleScope,
             store = journalStore,
+            onTaskAdded = { entry ->
+                if (entry.type == BulletType.TASK) pushNewGoogleTask(entry)
+            },
+            onTaskCompleted = { entry ->
+                if (!entry.googleTaskId.isNullOrBlank() && prefs.googleTasksConnected) {
+                    AlertDialog.Builder(requireContext())
+                        .setTitle(R.string.google_tasks_confirm_title)
+                        .setMessage(getString(R.string.google_tasks_confirm_complete, entry.text))
+                        .setPositiveButton(R.string.google_tasks_confirm_action) { _, _ ->
+                            pushUpdateGoogleTask(entry)
+                        }
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                }
+            },
             onChanged = { refreshJournal() },
         )
     }
@@ -558,7 +589,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         timeMinutes = result.timeMinutes,
                     )
                 } else {
-                    journalStore.add(
+                    val created = journalStore.add(
                         text = result.text,
                         type = result.type,
                         log = log,
@@ -567,6 +598,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         tags = result.tags,
                         timeMinutes = result.timeMinutes,
                     )
+                    if (created.type == BulletType.TASK) {
+                        pushNewGoogleTask(created)
+                    }
                     refreshJournal()
                 }
             },
@@ -625,6 +659,57 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         scheduledDateKey: String?,
         timeMinutes: Int?,
     ) {
+        val linkedTaskId = original.googleTaskId
+        if (!linkedTaskId.isNullOrBlank() && prefs.googleTasksConnected) {
+            val message = if (type == BulletType.TASK) {
+                getString(R.string.google_tasks_confirm_edit, text.trim())
+            } else {
+                getString(R.string.google_tasks_confirm_unlink_delete, original.text)
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.google_tasks_confirm_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.google_tasks_confirm_action) { _, _ ->
+                    applyEditedBullet(
+                        original = original,
+                        text = text,
+                        type = type,
+                        priority = priority,
+                        tags = tags,
+                        calendarId = calendarId,
+                        scheduledDateKey = scheduledDateKey,
+                        timeMinutes = timeMinutes,
+                        syncGoogleTaskConfirmed = true,
+                    )
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
+        applyEditedBullet(
+            original = original,
+            text = text,
+            type = type,
+            priority = priority,
+            tags = tags,
+            calendarId = calendarId,
+            scheduledDateKey = scheduledDateKey,
+            timeMinutes = timeMinutes,
+            syncGoogleTaskConfirmed = false,
+        )
+    }
+
+    private fun applyEditedBullet(
+        original: JournalEntry,
+        text: String,
+        type: BulletType,
+        priority: Boolean,
+        tags: List<String>,
+        calendarId: Long?,
+        scheduledDateKey: String?,
+        timeMinutes: Int?,
+        syncGoogleTaskConfirmed: Boolean,
+    ) {
         val wasEvent = original.type == BulletType.EVENT
         val (log, dateKey) = resolveScheduleTarget(scheduledDateKey)
         val updated = journalStore.update(
@@ -680,6 +765,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                     fromCalendar = original.fromCalendar,
                 )
                 journalStore.setCalendarLink(updated.id, null, null, fromCalendar = false)
+            }
+        }
+
+        // Sync Google Tasks changes.
+        when {
+            syncGoogleTaskConfirmed && type == BulletType.TASK && !updated.googleTaskId.isNullOrBlank() -> {
+                pushUpdateGoogleTask(updated)
+            }
+            syncGoogleTaskConfirmed && type != BulletType.TASK && !original.googleTaskId.isNullOrBlank() -> {
+                journalStore.setGoogleTaskLink(updated.id, null, null, fromGoogleTasks = false)
+                pushDeleteGoogleTask(original.googleTaskId, original.googleTaskListId)
+            }
+            type == BulletType.TASK && updated.googleTaskId.isNullOrBlank() -> {
+                pushNewGoogleTask(updated)
             }
         }
         refreshJournal()
@@ -832,11 +931,82 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         CalendarSyncHelper.syncIntoJournal(requireContext(), journalStore)
     }
 
-    private fun toggleJournalEntry(entry: JournalEntry) {
-        if (entry.type == BulletType.TASK) {
-            journalStore.toggleCompleted(entry.id)
-            refreshJournal()
+    private fun pullGoogleTasksIntoJournal() {
+        if (!::journalStore.isInitialized || !prefs.googleTasksConnected) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
+            val changed = GoogleTasksSyncHelper.syncIntoJournal(
+                store = journalStore,
+                accessToken = token,
+                taskListId = prefs.googleTasksListId,
+            )
+            if (changed && isAdded && _binding != null) {
+                refreshJournal()
+            }
         }
+    }
+
+    private fun pushNewGoogleTask(entry: JournalEntry) {
+        if (!prefs.googleTasksConnected || entry.type != BulletType.TASK) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
+            val listId = prefs.googleTasksListId
+            val remoteId = GoogleTasksSyncHelper.createTask(token, listId, entry)
+            if (!remoteId.isNullOrBlank()) {
+                journalStore.setGoogleTaskLink(
+                    id = entry.id,
+                    googleTaskId = remoteId,
+                    googleTaskListId = listId,
+                    fromGoogleTasks = false,
+                )
+            }
+        }
+    }
+
+    private fun pushUpdateGoogleTask(entry: JournalEntry) {
+        if (!prefs.googleTasksConnected || entry.googleTaskId.isNullOrBlank()) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
+            val listId = entry.googleTaskListId ?: prefs.googleTasksListId
+            GoogleTasksSyncHelper.updateTask(token, listId, entry)
+        }
+    }
+
+    private fun pushDeleteGoogleTask(googleTaskId: String?, googleTaskListId: String?) {
+        if (!prefs.googleTasksConnected || googleTaskId.isNullOrBlank()) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
+            val listId = googleTaskListId ?: prefs.googleTasksListId
+            GoogleTasksSyncHelper.deleteTask(token, listId, googleTaskId)
+        }
+    }
+
+    private fun toggleJournalEntry(entry: JournalEntry) {
+        if (entry.type != BulletType.TASK) return
+        if (!entry.googleTaskId.isNullOrBlank() && prefs.googleTasksConnected) {
+            val message = if (entry.completed) {
+                getString(R.string.google_tasks_confirm_reopen, entry.text)
+            } else {
+                getString(R.string.google_tasks_confirm_complete, entry.text)
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.google_tasks_confirm_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.google_tasks_confirm_action) { _, _ ->
+                    val updated = journalStore.toggleCompleted(entry.id)
+                    refreshJournal()
+                    if (updated != null) pushUpdateGoogleTask(updated)
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
+        journalStore.toggleCompleted(entry.id)
+        refreshJournal()
     }
 
     private fun startShakeToClear() {
@@ -860,10 +1030,29 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun showClearFinishedDialog() {
-        val count = journalStore.countCompletedTasks()
-        clearFinishedDialog = ClearFinishedDialog.show(requireContext(), count) {
+        val finishedEntries = journalStore.getAll().filter { it.isFinishedTask() }
+        val linkedGoogleTasks = if (prefs.googleTasksConnected) {
+            finishedEntries.filter { !it.googleTaskId.isNullOrBlank() }
+        } else {
+            emptyList()
+        }
+        clearFinishedDialog = ClearFinishedDialog.show(
+            context = requireContext(),
+            finishedCount = finishedEntries.size,
+            googleTasksCount = linkedGoogleTasks.size,
+        ) {
             val removed = journalStore.deleteCompletedTasks()
             refreshJournal()
+            if (linkedGoogleTasks.isNotEmpty()) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val ctx = context ?: return@launch
+                    val token = GoogleTasksAuthHelper.getAccessTokenSilently(ctx) ?: return@launch
+                    linkedGoogleTasks.forEach { entry ->
+                        val listId = entry.googleTaskListId ?: prefs.googleTasksListId
+                        GoogleTasksSyncHelper.deleteTask(token, listId, entry.googleTaskId)
+                    }
+                }
+            }
             if (removed > 0) {
                 requireContext().showToast(
                     resources.getQuantityString(R.plurals.clear_finished_deleted, removed, removed),
@@ -877,6 +1066,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun deleteJournalEntry(entry: JournalEntry) {
+        if (entry.type == BulletType.TASK && !entry.googleTaskId.isNullOrBlank() && prefs.googleTasksConnected) {
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.google_tasks_confirm_title)
+                .setMessage(getString(R.string.google_tasks_confirm_delete, entry.text))
+                .setPositiveButton(R.string.delete_entry) { _, _ ->
+                    journalStore.deleteUserEntry(entry.id)
+                    pushDeleteGoogleTask(entry.googleTaskId, entry.googleTaskListId)
+                    requireContext().showToast(R.string.entry_deleted)
+                    refreshJournal()
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
         if (entry.type == BulletType.EVENT) {
             CalendarSyncHelper.deleteEvent(
                 requireContext(),
@@ -973,36 +1176,58 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             populateScreenTime()
 
-        // Always show the 5×3 home apps sheet (Olauncher home-app-count setting removed).
+        // Always show the 5×3 home apps sheet (ranked by most-used / most-opened apps).
         if (prefs.homeAppsNum <= 0) prefs.homeAppsNum = Constants.MAX_HOME_APPS
         binding.homeAppsBottomSheet.isVisible = true
 
-        for (location in 1..Constants.MAX_HOME_APPS) {
-            val appView = homeAppViews[location - 1]
-            if (location == Constants.HOME_DRAWER_SLOT) {
-                showDrawerSlotIcon(appView)
-            } else if (!setHomeAppIcon(
-                    appView,
-                    prefs.getAppName(location),
-                    prefs.getAppPackage(location),
-                    prefs.getAppActivityClassName(location),
-                    prefs.getAppUser(location),
-                    prefs.getIsShortcut(location),
-                    prefs.getShortcutId(location)
-                )
-            ) {
-                prefs.clearHomeApp(location)
+        renderHomeAppsDock()
+        applyHomeAppsSheetExpanded(prefs.homeAppsSheetExpanded)
+    }
+
+    private fun renderHomeAppsDock() {
+        if (!::homeAppViews.isInitialized) return
+        if (dockApps.isNotEmpty()) {
+            for (index in 0 until Constants.MAX_HOME_APPS) {
+                val appView = homeAppViews[index]
+                val app = dockApps.getOrNull(index)
+                if (app != null) {
+                    setHomeAppIcon(
+                        imageView = appView,
+                        appName = app.appLabel,
+                        packageName = app.appPackage,
+                        activityClassName = app.activityClassName,
+                        userString = app.user.toString(),
+                        isShortcut = false,
+                        shortcutId = null,
+                    )
+                } else {
+                    showEmptyHomeAppSlot(appView)
+                }
+            }
+        } else {
+            for (location in 1..Constants.MAX_HOME_APPS) {
+                val appView = homeAppViews[location - 1]
+                if (!setHomeAppIcon(
+                        appView,
+                        prefs.getAppName(location),
+                        prefs.getAppPackage(location),
+                        prefs.getAppActivityClassName(location),
+                        prefs.getAppUser(location),
+                        prefs.getIsShortcut(location),
+                        prefs.getShortcutId(location),
+                    )
+                ) {
+                    prefs.clearHomeApp(location)
+                }
             }
         }
-        applyHomeAppsSheetExpanded(prefs.homeAppsSheetExpanded)
     }
 
     private fun initHomeAppsSheet() {
         val handleGestures = object : OnSwipeTouchListener(requireContext()) {
             override fun onSwipeUp() {
                 super.onSwipeUp()
-                if (binding.appDrawerOverlay.isVisible) return
-                if (!prefs.homeAppsSheetExpanded) setHomeAppsSheetExpanded(true)
+                handleSwipeUp()
             }
 
             override fun onSwipeDown() {
@@ -1100,15 +1325,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private fun collapsedSheetFallbackMargin(): Int =
         if (prefs.homeAppsSheetExpanded) 240.dpToPx() else 110.dpToPx()
-
-    private fun showDrawerSlotIcon(imageView: ImageView) {
-        imageView.setImageResource(R.drawable.ic_apps_drawer)
-        imageView.setBlackAndWhite(false)
-        imageView.imageTintList = android.content.res.ColorStateList.valueOf(
-            requireContext().getColorFromAttr(R.attr.primaryColor)
-        )
-        imageView.contentDescription = getString(R.string.app_drawer)
-    }
 
     private fun setHomeAppIcon(
         imageView: ImageView,
@@ -1258,8 +1474,14 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun homeAppClicked(location: Int) {
-        if (location == Constants.HOME_DRAWER_SLOT) {
-            openAppDrawerOverlay(Constants.FLAG_LAUNCH_APP)
+        val rankedApp = dockApps.getOrNull(location - 1)
+        if (rankedApp != null) {
+            launchApp(
+                appName = rankedApp.appLabel,
+                packageName = rankedApp.appPackage,
+                activityClassName = rankedApp.activityClassName,
+                userString = rankedApp.user.toString(),
+            )
             return
         }
         launchAppOrShortcut(
@@ -1376,7 +1598,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         homeAppViews.forEach { appView ->
             appView.setOnDragListener { view, event ->
                 val location = view.tag?.toString()?.toIntOrNull() ?: return@setOnDragListener false
-                if (location == Constants.HOME_DRAWER_SLOT) return@setOnDragListener false
                 when (event.action) {
                     DragEvent.ACTION_DRAG_STARTED ->
                         event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true
@@ -1512,8 +1733,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
             override fun onSwipeUp() {
                 super.onSwipeUp()
-                if (binding.appDrawerOverlay.isVisible) return
-                if (!prefs.homeAppsSheetExpanded) setHomeAppsSheetExpanded(true)
+                handleSwipeUp()
             }
 
             override fun onSwipeDown() {
@@ -1558,8 +1778,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
             override fun onSwipeUp() {
                 super.onSwipeUp()
-                if (binding.appDrawerOverlay.isVisible) return
-                if (!prefs.homeAppsSheetExpanded) setHomeAppsSheetExpanded(true)
+                handleSwipeUp()
             }
 
             override fun onSwipeDown() {

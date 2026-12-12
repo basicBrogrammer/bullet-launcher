@@ -66,8 +66,8 @@ android {
         applicationId "app.bulletlauncher"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 115
-        versionName "v6.7.24"
+        versionCode 116
+        versionName "v6.7.25"
 
         resourceConfigurations += ["en", "ar", "de", "es-rES", "es-rUS", "fr", "he", "hr", "hu", "in", "it", "ja", "nl", "pl", "pt-rBR", "ru-rRU", "sv", "tr", "uk", "zh"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -114,15 +114,17 @@ ksp {
     arg("appfunctions:generateMetadataFromSchema", "false")
 }
 
+def isReleaseBuild = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+
 sentry {
     debug = false
     org = sentryOrg
     projectName = sentryProject
     authToken = sentryAuthToken
-    includeProguardMapping = true
-    autoUploadProguardMapping = !sentryAuthToken.isEmpty()
+    includeProguardMapping = isReleaseBuild
+    autoUploadProguardMapping = isReleaseBuild && !sentryAuthToken.isEmpty()
     tracingInstrumentation {
-        enabled = true
+        enabled = isReleaseBuild
         features = [
                 io.sentry.android.gradle.extensions.InstrumentationFeature.DATABASE,
                 io.sentry.android.gradle.extensions.InstrumentationFeature.FILE_IO,
@@ -156,6 +158,9 @@ dependencies {
 
     //Material dependency
     implementation libs.material
+
+    // Google Play Services AuthorizationClient for Google Tasks OAuth
+    implementation "com.google.android.gms:play-services-auth:21.3.0"
 
     // On-device Gemini Nano via Android AICore (Prompt API). Safe on phones
     // without AICore: checkStatus returns UNAVAILABLE and we use the parser.

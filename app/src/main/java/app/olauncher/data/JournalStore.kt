@@ -211,6 +211,10 @@ class JournalStore(context: Context) {
         fromCalendar: Boolean = false,
         tags: List<String> = emptyList(),
         timeMinutes: Int? = null,
+        googleTaskId: String? = null,
+        googleTaskListId: String? = null,
+        fromGoogleTasks: Boolean = false,
+        completed: Boolean = false,
     ): JournalEntry {
         val entry = JournalEntry(
             id = UUID.randomUUID().toString(),
@@ -219,11 +223,15 @@ class JournalStore(context: Context) {
             log = log,
             dateKey = dateKey,
             priority = priority,
+            completed = if (type == BulletType.TASK) completed else false,
             calendarEventId = calendarEventId,
             calendarId = calendarId,
             fromCalendar = fromCalendar,
             tags = if (type == BulletType.TASK) sanitizeTags(tags) else emptyList(),
             timeMinutes = timeMinutes?.takeIf { it in 0..1439 },
+            googleTaskId = googleTaskId,
+            googleTaskListId = googleTaskListId,
+            fromGoogleTasks = fromGoogleTasks,
         )
         val updated = getAll().toMutableList().apply { add(entry) }
         saveAll(updated)
@@ -282,7 +290,9 @@ class JournalStore(context: Context) {
     }
 
     internal fun deleteUserEntry(id: String) {
-        getById(id)?.calendarEventId?.let { suppressCalendarEvent(it) }
+        val existing = getById(id)
+        existing?.calendarEventId?.let { suppressCalendarEvent(it) }
+        existing?.googleTaskId?.let { suppressGoogleTask(it) }
         delete(id)
     }
 
@@ -299,6 +309,69 @@ class JournalStore(context: Context) {
 
     private fun suppressedCalendarEventIds(): MutableSet<String> =
         prefs.getStringSet(KEY_SUPPRESSED_CALENDAR_EVENTS, emptySet()).orEmpty().toMutableSet()
+
+    internal fun suppressGoogleTask(taskId: String) {
+        if (taskId.isBlank()) return
+        val ids = suppressedGoogleTaskIds()
+        if (!ids.add(taskId)) return
+        prefs.edit { putStringSet(KEY_SUPPRESSED_GOOGLE_TASKS, ids) }
+    }
+
+    internal fun isGoogleTaskSuppressed(taskId: String): Boolean =
+        prefs.getStringSet(KEY_SUPPRESSED_GOOGLE_TASKS, emptySet())
+            ?.contains(taskId) == true
+
+    private fun suppressedGoogleTaskIds(): MutableSet<String> =
+        prefs.getStringSet(KEY_SUPPRESSED_GOOGLE_TASKS, emptySet()).orEmpty().toMutableSet()
+
+    fun setGoogleTaskLink(
+        id: String,
+        googleTaskId: String?,
+        googleTaskListId: String?,
+        fromGoogleTasks: Boolean = false,
+    ): JournalEntry? {
+        val all = getAll().toMutableList()
+        val index = all.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        if (!googleTaskId.isNullOrBlank()) {
+            val ids = suppressedGoogleTaskIds()
+            if (ids.remove(googleTaskId)) {
+                prefs.edit { putStringSet(KEY_SUPPRESSED_GOOGLE_TASKS, ids) }
+            }
+        }
+        val updated = all[index].copy(
+            googleTaskId = googleTaskId,
+            googleTaskListId = googleTaskListId,
+            fromGoogleTasks = fromGoogleTasks,
+        )
+        all[index] = updated
+        saveAll(all)
+        return updated
+    }
+
+    fun updateSyncedGoogleTask(
+        id: String,
+        text: String,
+        log: JournalLog,
+        dateKey: String,
+        completed: Boolean,
+        googleTaskListId: String?,
+    ): JournalEntry? {
+        val all = getAll().toMutableList()
+        val index = all.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val current = all[index]
+        val updated = current.copy(
+            text = text,
+            log = log,
+            dateKey = dateKey,
+            completed = completed,
+            googleTaskListId = googleTaskListId ?: current.googleTaskListId,
+        )
+        all[index] = updated
+        saveAll(all)
+        return updated
+    }
 
     fun countCompletedTasks(): Int =
         getAll().count { it.isFinishedTask() }
@@ -481,7 +554,7 @@ class JournalStore(context: Context) {
                 tags = listOf("Work"),
             )
             add(
-                "Tip: swipe up for apps · drawer button for all apps",
+                "Tip: swipe up for top apps · swipe up again for all apps",
                 BulletType.NOTE,
                 JournalLog.FUTURE,
                 futureMonths[1],
@@ -525,6 +598,15 @@ class JournalStore(context: Context) {
             if (entry.timeMinutes != null) {
                 put("timeMinutes", entry.timeMinutes)
             }
+            if (!entry.googleTaskId.isNullOrBlank()) {
+                put("googleTaskId", entry.googleTaskId)
+            }
+            if (!entry.googleTaskListId.isNullOrBlank()) {
+                put("googleTaskListId", entry.googleTaskListId)
+            }
+            if (entry.fromGoogleTasks) {
+                put("fromGoogleTasks", true)
+            }
         }
 
     private fun parseEntry(obj: JSONObject): JournalEntry? {
@@ -545,6 +627,9 @@ class JournalStore(context: Context) {
                 fromCalendar = obj.optBoolean("fromCalendar", false),
                 tags = parseTags(obj.optJSONArray("tags")),
                 timeMinutes = obj.optInt("timeMinutes", -1).takeIf { it in 0..1439 },
+                googleTaskId = obj.optString("googleTaskId", "").takeIf { it.isNotBlank() },
+                googleTaskListId = obj.optString("googleTaskListId", "").takeIf { it.isNotBlank() },
+                fromGoogleTasks = obj.optBoolean("fromGoogleTasks", false),
             )
         } catch (_: Exception) {
             null
@@ -561,6 +646,7 @@ class JournalStore(context: Context) {
         private const val KEY_ENTRIES = "ENTRIES_JSON"
         private const val KEY_SEEDED = "SEEDED_SAMPLE"
         private const val KEY_SUPPRESSED_CALENDAR_EVENTS = "SUPPRESSED_CALENDAR_EVENTS"
+        private const val KEY_SUPPRESSED_GOOGLE_TASKS = "SUPPRESSED_GOOGLE_TASKS"
 
         private val dayEntryComparator =
             compareBy<JournalEntry> { it.timeMinutes ?: Int.MAX_VALUE }

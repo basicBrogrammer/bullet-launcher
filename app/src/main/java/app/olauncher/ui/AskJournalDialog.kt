@@ -37,6 +37,8 @@ object AskJournalDialog {
         scope: CoroutineScope,
         store: JournalStore,
         assistant: JournalAssistant = JournalAssistant(),
+        onTaskAdded: ((app.olauncher.data.JournalEntry) -> Unit)? = null,
+        onTaskCompleted: ((app.olauncher.data.JournalEntry) -> Unit)? = null,
         onChanged: () -> Unit,
     ) {
         val dialog = Dialog(context)
@@ -133,9 +135,13 @@ object AskJournalDialog {
                 when (result) {
                     is JournalToolResult.Added -> {
                         input.text?.clear()
+                        onTaskAdded?.invoke(result.entry)
                         onChanged()
                     }
-                    is JournalToolResult.Completed -> onChanged()
+                    is JournalToolResult.Completed -> {
+                        onTaskCompleted?.invoke(result.entry)
+                        onChanged()
+                    }
                     else -> Unit
                 }
                 setBusy(false)

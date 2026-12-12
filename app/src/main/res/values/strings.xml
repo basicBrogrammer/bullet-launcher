@@ -53,7 +53,7 @@
     <string name="follow">Follow</string>
     <string name="email">Email</string>
     <string name="donate">Donate</string>
-    <string name="swipe_up_for_apps">1. Swipe between logs · tap Index for contents\n2. Swipe up for apps · long press for settings</string>
+    <string name="swipe_up_for_apps">1. Swipe between logs · tap Index for contents\n2. Swipe up for top apps · swipe up again for all apps</string>
     <string name="apps_on_home_screen">Apps on home screen</string>
     <string name="icon_pack">Icon pack</string>
     <string name="app_drawer">App drawer</string>
@@ -292,4 +292,28 @@
     <string name="sync_calendars_permission">Allow calendar access to choose calendars</string>
     <string name="home_scrim">Smoky text backdrop</string>
     <string name="done">Done</string>
+
+    <!-- Google Tasks integration -->
+    <string name="google_tasks">Google Tasks</string>
+    <string name="google_tasks_not_connected">Not connected</string>
+    <string name="google_tasks_connected_default">Connected</string>
+    <string name="google_tasks_connected_list">Connected · %s</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="google_tasks_connected_toast">Google Tasks connected</string>
+    <string name="google_tasks_disconnected_toast">Google Tasks disconnected</string>
+    <string name="google_tasks_sync_now">Sync now</string>
+    <string name="google_tasks_choose_list">Choose task list</string>
+    <string name="google_tasks_disconnect">Disconnect Google Tasks</string>
+    <string name="google_tasks_synced_toast">Google Tasks synced</string>
+    <string name="google_tasks_auth_failed">Could not sign in to Google Tasks</string>
+    <string name="google_tasks_sync_failed">Could not sync with Google Tasks</string>
+    <string name="google_tasks_no_lists">No Google Task lists found</string>
+    <string name="google_tasks_confirm_title">Update Google Tasks</string>
+    <string name="google_tasks_confirm_complete">Mark \"%s\" as completed in Google Tasks?</string>
+    <string name="google_tasks_confirm_reopen">Reopen \"%s\" in Google Tasks?</string>
+    <string name="google_tasks_confirm_edit">Save changes to \"%s\" in Google Tasks?</string>
+    <string name="google_tasks_confirm_unlink_delete">Remove \"%s\" from Google Tasks?</string>
+    <string name="google_tasks_confirm_delete">Delete \"%s\" from Google Tasks?</string>
+    <string name="google_tasks_confirm_action">Confirm</string>
+    <string name="clear_finished_google_tasks_note">\n\n%d synced Google Tasks will also be deleted from Google Tasks.</string>
 </resources>

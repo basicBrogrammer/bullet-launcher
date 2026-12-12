@@ -98,6 +98,10 @@ class Prefs(context: Context) {
     private val PREFERRED_CALENDAR_ID = "PREFERRED_CALENDAR_ID"
     private val SYNCED_CALENDAR_IDS = "SYNCED_CALENDAR_IDS"
     private val SYNCED_CALENDARS_CONFIGURED = "SYNCED_CALENDARS_CONFIGURED"
+    private val GOOGLE_TASKS_CONNECTED = "GOOGLE_TASKS_CONNECTED"
+    private val GOOGLE_TASKS_LIST_ID = "GOOGLE_TASKS_LIST_ID"
+    private val GOOGLE_TASKS_LIST_TITLE = "GOOGLE_TASKS_LIST_TITLE"
+    private val APP_LAUNCH_STATS_JSON = "APP_LAUNCH_STATS_JSON"
     private val HOME_SCRIM = "HOME_SCRIM"
     private val WEATHER_CACHE_TEXT = "WEATHER_CACHE_TEXT"
     private val WEATHER_CACHE_FETCHED_AT = "WEATHER_CACHE_FETCHED_AT"
@@ -662,4 +666,61 @@ class Prefs(context: Context) {
     fun getAppRenameLabel(appPackage: String): String = prefs.getString(appPackage, "").toString()
 
     fun setAppRenameLabel(appPackage: String, renameLabel: String) = prefs.edit { putString(appPackage, renameLabel) }
+
+    var googleTasksConnected: Boolean
+        get() = prefs.getBoolean(GOOGLE_TASKS_CONNECTED, false)
+        set(value) = prefs.edit { putBoolean(GOOGLE_TASKS_CONNECTED, value) }
+
+    var googleTasksListId: String
+        get() = prefs.getString(GOOGLE_TASKS_LIST_ID, "@default").orEmpty().ifBlank { "@default" }
+        set(value) = prefs.edit { putString(GOOGLE_TASKS_LIST_ID, value.ifBlank { "@default" }) }
+
+    var googleTasksListTitle: String
+        get() = prefs.getString(GOOGLE_TASKS_LIST_TITLE, "").orEmpty()
+        set(value) = prefs.edit { putString(GOOGLE_TASKS_LIST_TITLE, value) }
+
+    data class AppLaunchRecord(
+        val count: Int,
+        val lastOpenedMillis: Long,
+    )
+
+    fun recordAppLaunch(packageName: String, nowMillis: Long = System.currentTimeMillis()) {
+        if (packageName.isBlank()) return
+        val root = try {
+            org.json.JSONObject(prefs.getString(APP_LAUNCH_STATS_JSON, "{}") ?: "{}")
+        } catch (_: Exception) {
+            org.json.JSONObject()
+        }
+        val existing = root.optJSONObject(packageName)
+        val nextCount = (existing?.optInt("c", 0) ?: 0) + 1
+        root.put(
+            packageName,
+            org.json.JSONObject().apply {
+                put("c", nextCount)
+                put("t", nowMillis)
+            },
+        )
+        prefs.edit { putString(APP_LAUNCH_STATS_JSON, root.toString()) }
+    }
+
+    fun getAppLaunchStats(): Map<String, AppLaunchRecord> {
+        val raw = prefs.getString(APP_LAUNCH_STATS_JSON, null) ?: return emptyMap()
+        return try {
+            val root = org.json.JSONObject(raw)
+            val result = mutableMapOf<String, AppLaunchRecord>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val obj = root.optJSONObject(pkg) ?: continue
+                val count = obj.optInt("c", 0)
+                val lastOpened = obj.optLong("t", 0L)
+                if (count > 0 || lastOpened > 0L) {
+                    result[pkg] = AppLaunchRecord(count = count, lastOpenedMillis = lastOpened)
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
 }

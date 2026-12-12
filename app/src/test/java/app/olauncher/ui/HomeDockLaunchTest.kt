@@ -39,19 +39,46 @@ class HomeDockLaunchTest {
     }
 
     @Test
-    fun tapDrawerIcon_onExpandedSheet_opensDrawerAndCollapsesSheet() {
-        val activity = openExpandedHome()
+    fun firstSwipeUp_opensSmallDrawer_secondSwipeUp_opensFullDrawerAndCollapsesSheet() {
+        val activity = openHome(expanded = false)
+        val homeFragment = findHomeFragment(activity)
+        val prefs = Prefs(activity)
+
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.homeApp6).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.appDrawerOverlay).visibility)
+
+        // 1st swipe up -> expands small 3-row top-apps drawer.
+        homeFragment.handleSwipeUp()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.homeApp6).visibility)
+        assertTrue(prefs.homeAppsSheetExpanded)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.appDrawerOverlay).visibility)
 
-        activity.findViewById<View>(R.id.homeApp13).performClick()
-
+        // 2nd swipe up -> opens full app drawer overlay and collapses small drawer underneath.
+        homeFragment.handleSwipeUp()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.appDrawerOverlay).visibility)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.homeApp6).visibility)
-        assertFalse(Prefs(activity).homeAppsSheetExpanded)
+        assertFalse(prefs.homeAppsSheetExpanded)
 
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(View.GONE, activity.findViewById<View>(R.id.homeApp6).visibility)
-        assertFalse(Prefs(activity).homeAppsSheetExpanded)
+        assertFalse(prefs.homeAppsSheetExpanded)
+    }
+
+    @Test
+    fun slot13_actsAsRegularAppSlotNotDrawerButton() {
+        val activity = openExpandedHome()
+        val prefs = Prefs(activity)
+        prefs.setAppName(13, "Play Store")
+        prefs.setAppPackage(13, "com.android.vending")
+        prefs.setAppActivityClassName(13, "")
+        prefs.setIsShortcut(13, false)
+
+        activity.findViewById<View>(R.id.homeApp13).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.appDrawerOverlay).visibility)
+        assertFalse(prefs.homeAppsSheetExpanded)
     }
 
     @Test
@@ -67,11 +94,19 @@ class HomeDockLaunchTest {
         assertEquals(View.GONE, activity.findViewById<View>(R.id.appDrawerOverlay).visibility)
     }
 
-    private fun openExpandedHome(): MainActivity {
+    private fun openExpandedHome(): MainActivity = openHome(expanded = true)
+
+    private fun openHome(expanded: Boolean): MainActivity {
         val prefs = Prefs(ApplicationProvider.getApplicationContext())
         prefs.firstOpen = false
         prefs.homeAppsNum = 15
-        prefs.homeAppsSheetExpanded = true
+        prefs.homeAppsSheetExpanded = expanded
         return Robolectric.buildActivity(MainActivity::class.java).setup().get()
+    }
+
+    private fun findHomeFragment(activity: MainActivity): HomeFragment {
+        val navHost = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+            ?: error("nav_host_fragment not found")
+        return navHost.childFragmentManager.fragments.filterIsInstance<HomeFragment>().first()
     }
 }

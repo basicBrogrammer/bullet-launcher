@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 class JournalAppFunctions {
 
     /**
-     * Add a bullet-journal task.
+     * Add a bullet-journal task for a specific day and sync it to Google Tasks when connected.
      *
      * @param appFunctionContext The execution context.
      * @param text The task title, for example "Buy milk".
@@ -34,7 +34,7 @@ class JournalAppFunctions {
         if (text.isBlank()) {
             throw AppFunctionInvalidArgumentException("text must not be empty")
         }
-        handler(appFunctionContext).addTask(text, date, priority)
+        handler(appFunctionContext).addTaskAndSync(text, date, priority)
     }
 
     /**
@@ -54,7 +54,7 @@ class JournalAppFunctions {
         if (query.isBlank()) {
             throw AppFunctionInvalidArgumentException("query must not be empty")
         }
-        handler(appFunctionContext).completeTask(query)
+        handler(appFunctionContext).completeTaskAndSync(query)
     }
 
     /**
@@ -111,7 +111,7 @@ class JournalAppFunctions {
     suspend fun listOpenTasks(
         appFunctionContext: AppFunctionContext,
     ): String = withContext(Dispatchers.IO) {
-        handler(appFunctionContext).listOpenTasks()
+        handler(appFunctionContext).listOpenTasksAndSync()
     }
 
     private fun handler(appFunctionContext: AppFunctionContext): JournalAppFunctionHandler {
